@@ -15,3 +15,6 @@ results/cache/
 checkpoints/
 wandb/
 .DS_Store
+# Prepared data, smoke outputs and training outputs stay local (D-2: never commit weights).
+/data/
+/tmp/

@@ -13,3 +13,10 @@
 - 2026-12-05: L-7: `conftest` gate pins every conftest.py by sha256; CI `runs-on` pinned; stricter licence notes.
 - 2026-12-05: L-8: pytest plugin autoload off in every test command; pytest11 entry points banned.
 - 2026-12-05: L-9 (pre-run review of GPU nodes; engine features set explicitly).
+
+## [N1.1] CPU smoke pipeline
+
+- 2026-12-05: `t2s` package: data prep (eval filter, seeded split, data hash, manifest), sandboxed SQLite runner, execution-accuracy and valid-SQL scorer, pre-registered promotion rule with a seeded paired bootstrap, append-only SQLite run registry, LoRA training through the HF Trainer, `python -m t2s prep|train|smoke`, Makefile (`prep`, `smoke`, `test`, `lint`).
+- CPU smoke: 2 LoRA steps on a tiny, locally built, random Qwen2-architecture model; adapter checkpoint, registry rows (`simulated = true`) and eval scores, in about 3 seconds with no network. Tests use a hand-written 22-row fixture.
+- Real prep at revision 740ab236: 4,548 of 5,851 test rows kept (gold SQL and context run in SQLite); manifest in results/data/gretel_manifest.json; DATA_CARD updated.
+- Decisions D-3 (CPU torch on Linux, CI unchanged), D-4 (how execution accuracy and valid SQL are computed), D-5 (smoke design). TS-01 proofs cited; row left `building` for the verifier.

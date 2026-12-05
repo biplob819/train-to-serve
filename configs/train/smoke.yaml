@@ -1,0 +1,33 @@
+# CPU smoke (N1.1): 2 LoRA steps on a tiny, randomly initialised Qwen2-architecture model built locally.
+# Its numbers measure nothing, so every row it writes says simulated.
+task: ../task.yaml
+method: lora
+gpus: 1
+dist_backend: none
+simulated: true
+model:
+  kind: tiny
+  name: tiny-qwen2-random
+  hidden_size: 32
+  intermediate_size: 64
+  num_hidden_layers: 2
+  num_attention_heads: 4
+  num_key_value_heads: 2
+lora:
+  r: 4
+  alpha: 8
+  dropout: 0.0
+  target_modules: [q_proj, k_proj, v_proj, o_proj]  # the same module names as Qwen2.5
+train:
+  max_steps: 2
+  micro_batch: 2
+  grad_accum: 1
+  lr: 0.001
+  seq_len: 512
+  seed: 0
+  device: cpu
+  fp16: false  # fp32 on CPU
+data:
+  val_size: 3  # the fixture has 12 train rows
+eval:
+  max_new_tokens: 16

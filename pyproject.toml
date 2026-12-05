@@ -5,7 +5,15 @@ description = "Train to Serve"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "accelerate>=1.16.0",
+    "datasets>=5.2.0",
+    "numpy>=2.4.6",
+    "peft>=0.22.0",
+    "pyyaml>=6.0.4",
+    "torch>=2.15.0",
+    "transformers>=5.26.0",
+]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
@@ -23,3 +31,13 @@ extend-exclude = ["harness"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# CI and laptops get CPU-only torch (Linux would otherwise pull the CUDA wheels). Kaggle installs with pip,
+# which ignores these sources and keeps its own CUDA torch. See D-3.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
