@@ -21,3 +21,10 @@
 
 ## Open questions for the owner
 - None.
+
+## Verification (2026-12-06)
+- Verifier round 1 (9d79c68): FAIL. Findings: the sandbox could hang (long LIKE), run out of memory, or run pragmas; the registry's append-only rule was bypassable with INSERT OR REPLACE; the D-3 torch source would break Kaggle; end state compared names only; the do-nothing query floor was 16% (owner: D-7, then D-8).
+- Builder fixes in f4e1910 and 8c83a81.
+- Verifier round 2 (8c83a81): PASS. 18 new mutations all caught; the hang and memory probes stop at the caps; Kaggle's CUDA torch is safe from `pip install -e .`.
+- Open (fold into N2.1): end state ignores CHECK and foreign-key constraints (no eval row uses them today); the 2 s wall-clock limit is machine-speed dependent, and a gold query timing out raises ValueError. Record gold timings on the Kaggle CPU, and make a gold timeout a recorded exclusion rather than a crash.
+- TS-01 flipped green; converge N1.1 PASS.
