@@ -36,6 +36,7 @@ def test_measured_baseline_is_committed_with_loss_curve_and_held_out_score():
         assert ts["gpu_samples"] > 0
     session = json.loads((RESULTS / "session.json").read_text())
     assert session["tag"] and session["provider"] == "kaggle"
+    assert session["failed_step"] is None, f"the run failed at {session['failed_step']}: {session.get('error')}"
     assert (RESULTS / "pip-freeze.txt").is_file()
     log = (ROOT / "docs" / "compute-log.md").read_text()
     assert all(rid in log for rid in s["runs"].values()), "compute-log.md does not name both run ids"

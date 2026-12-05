@@ -42,26 +42,62 @@ def test_zero_adapter_has_the_model_shapes_and_leaves_outputs_unchanged(tmp_path
     assert torch.equal(want, got)
 
 
+def test_random_adapter_is_seeded_has_the_run_rank_and_changes_outputs(tmp_path, model_dir):
+    """The smoke's second LoRA request: small random weights with the run's shapes and rank, so a LoRA path that
+    silently does nothing (which the zero adapter cannot show) changes no output and fails the smoke."""
+    from peft import PeftModel
+    from safetensors.torch import load_file
+    from transformers import AutoConfig
+
+    real = train.load_config(train.ROOT / "configs" / "train" / "lora_1gpu.yaml")
+    assert real["lora"]["r"] == 16
+    cfg = train.load_config(tiny_config(tmp_path, model_dir))
+    mc = AutoConfig.from_pretrained(model_dir).to_dict()
+    a = generate.write_random_adapter(cfg, tmp_path / "a", mc, seed=0)
+    b = generate.write_random_adapter(cfg, tmp_path / "b", mc, seed=0)
+    c = generate.write_random_adapter(cfg, tmp_path / "c", mc, seed=1)
+    zero = load_file(str(generate.write_zero_adapter(cfg, tmp_path / "z", mc) / "adapter_model.safetensors"))
+    ta, tb, tc = (load_file(str(d / "adapter_model.safetensors")) for d in (a, b, c))
+    assert json.loads((a / "adapter_config.json").read_text())["r"] == cfg["lora"]["r"]
+    assert {k: v.shape for k, v in ta.items()} == {k: v.shape for k, v in zero.items()}
+    assert all(torch.equal(ta[k], tb[k]) for k in ta), "seeded: the same seed gives the same weights"
+    assert any(not torch.equal(ta[k], tc[k]) for k in ta)
+    assert all(float(t.abs().sum()) > 0 for t in ta.values())
+    base, tok = train.build_base(cfg)
+    ids = torch.tensor([tok.encode("### Schema\nCREATE TABLE t (a INT);")])
+    with torch.no_grad():
+        want = base(ids).logits
+        got = PeftModel.from_pretrained(base, str(a))(ids).logits
+    assert not torch.allclose(want, got, atol=1e-3)
+
+
 GOOD = ["SELECT a FROM t;", "SELECT COUNT(*) FROM t;", "SELECT b FROM t WHERE a = 1;", "SELECT 1;"]
 
 
-@pytest.mark.parametrize("base,lora,ok", [
-    (GOOD, GOOD, True),
-    (GOOD, GOOD[:3] + ["SELECT 2;"], True),  # one fp16 tie may differ
-    (GOOD[:3] + [""], GOOD, False),  # an empty output
-    (GOOD, GOOD[:3] + ["!!!!!!!!!!!!"], False),  # NaN logits come out as one token repeated
-    (["the answer", "is", "SELECT 1", "x"], ["the answer", "is", "SELECT 1", "x"], False),  # no SQL
-    (GOOD, ["SELECT 9;"] * 2 + GOOD[2:], False),  # the zero adapter changed the outputs
+RAND = GOOD[:3] + ["SELECT 2;"]
+
+
+@pytest.mark.parametrize("base,zero,rand,ok", [
+    (GOOD, GOOD, RAND, True),
+    (GOOD, GOOD, ["x y"] * 4, True),  # a random adapter may break the SQL; it only has to change something
+    (GOOD, GOOD[:3] + ["SELECT 2;"], RAND, False),  # the zero adapter must change nothing, not even one tie
+    (GOOD, GOOD, GOOD, False),  # the random adapter changed nothing: the LoRA path does nothing
+    (GOOD[:3] + [""], GOOD[:3] + [""], RAND, False),  # an empty output
+    (GOOD, GOOD[:3] + ["!!!!!!!!!!!!"], RAND, False),  # NaN logits come out as one token repeated
+    (["the answer", "is", "SELECT 1", "x"], ["the answer", "is", "SELECT 1", "x"], RAND, False),  # no SQL
 ])
-def test_smoke_check(base, lora, ok):
-    problems = generate.smoke_check(base, lora)
+def test_smoke_check(base, zero, rand, ok):
+    problems = generate.smoke_check(base, zero, rand)
     assert (problems == []) is ok, problems
 
 
 def test_vllm_smoke_starts_the_engine_as_the_eval_does(monkeypatch, tmp_path, model_dir):
     from test_n21_generate import _FakeVllm
 
-    fake = _FakeVllm()
+    def answer(prompt, req):  # a working LoRA path: the random adapter changes the output
+        return "SELECT 2;" if req is not None and req.args[2].endswith("random_adapter") else "SELECT 1;"
+
+    fake = _FakeVllm(answer)
     for name, mod in (("vllm", fake.vllm), ("vllm.lora", fake.lora), ("vllm.lora.request", fake.request)):
         monkeypatch.setitem(sys.modules, name, mod)
     cfg = train.load_config(tiny_config(tmp_path, model_dir))
@@ -74,9 +110,27 @@ def test_vllm_smoke_starts_the_engine_as_the_eval_does(monkeypatch, tmp_path, mo
     assert report["problems"] == [] and report["n"] == 4
     assert fake.engine_kwargs["enable_lora"] is True and fake.engine_kwargs["enable_prefix_caching"] is False
     assert fake.engine_kwargs["dtype"] == "float16"
-    (base_call, lora_call) = fake.calls
+    (base_call, zero_call, rand_call) = fake.calls
     assert len(base_call[0]) == 4 and base_call[2] is None
-    assert lora_call[2].args[2] == str(tmp_path / "smoke" / "zero_adapter")
+    assert zero_call[0] == base_call[0] == rand_call[0], "the same prompt batch on the same engine"
+    assert zero_call[2].args[2] == str(tmp_path / "smoke" / "zero_adapter")
+    assert rand_call[2].args[2] == str(tmp_path / "smoke" / "random_adapter")
+    assert report["random"] == ["SELECT 2;"] * 4
+
+
+def test_vllm_smoke_fails_when_the_lora_path_does_nothing(monkeypatch, tmp_path, model_dir):
+    from test_n21_generate import _FakeVllm
+
+    fake = _FakeVllm(lambda prompt, req: "SELECT 1;")  # every adapter ignored
+    for name, mod in (("vllm", fake.vllm), ("vllm.lora", fake.lora), ("vllm.lora.request", fake.request)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    cfg = train.load_config(tiny_config(tmp_path, model_dir))
+    _, tok = train.build_base(cfg)
+    from transformers import AutoConfig
+
+    report = generate.vllm_smoke(cfg, data.load_local(FIXTURE)["test"], tok, tmp_path / "smoke",
+                                 AutoConfig.from_pretrained(model_dir).to_dict())
+    assert any("random adapter" in p for p in report["problems"])
 
 
 def test_a_cuda_config_without_cuda_refuses_instead_of_running_on_cpu(tmp_path, model_dir):

@@ -104,7 +104,8 @@ def test_bad_pass_specs_are_refused(bad):
 class _FakeVllm:
     """Stands in for vllm: records the engine and sampling arguments and answers with a fixed completion."""
 
-    def __init__(self):
+    def __init__(self, answer=None):
+        """answer(prompt, lora_request) -> text; default a fixed completion."""
         self.engine_kwargs = None
         self.calls = []
         fake = self
@@ -115,8 +116,11 @@ class _FakeVllm:
 
             def generate(self, prompts, sampling_params, lora_request=None, use_tqdm=True):
                 fake.calls.append((prompts, sampling_params, lora_request))
-                out = types.SimpleNamespace(text="SELECT 1;\n", token_ids=[1, 2, 3], finish_reason="stop")
-                return [types.SimpleNamespace(outputs=[out]) for _ in prompts]
+                def one(prompt):
+                    text = answer(prompt, lora_request) if answer else "SELECT 1;\n"
+                    return types.SimpleNamespace(outputs=[types.SimpleNamespace(text=text, token_ids=[1, 2, 3],
+                                                                                finish_reason="stop")])
+                return [one(pr) for pr in prompts]
 
         class SamplingParams:
             def __init__(self, **kwargs):

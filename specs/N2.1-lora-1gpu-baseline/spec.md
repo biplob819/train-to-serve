@@ -28,7 +28,7 @@ Does not deliver: the 2-GPU run (N3.1), QLoRA (N4.1), serving or the ibench pin 
 | Step | Budget | Expected |
 | --- | --- | --- |
 | Clone, install t2s, vLLM venv | 20 min | 8-12 min |
-| vLLM smoke (4 base prompts, 1 zero-adapter LoRA request) | 10 min | 2-3 min |
+| vLLM smoke (4 base prompts; zero and random adapter LoRA requests) | 10 min | 2-3 min |
 | Prep (download, pin eval ids, hash check) | 15 min | 3-5 min |
 | Train run-a (1,000 steps) | 100 min (in-run guard at 90) | 45-70 min |
 | Train run-b (same seed) | 100 min (in-run guard at 90) | 45-70 min |

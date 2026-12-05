@@ -165,12 +165,15 @@ def _shape(module: str, mc: dict) -> tuple[int, int]:
             "down_proj": (inter, h)}[module]
 
 
-def write_zero_adapter(cfg: dict, out: Path, model_config: dict) -> Path:
-    """A PEFT LoRA adapter with the run's rank and target modules and every weight zero: it changes no output, but a
-    request with it runs vLLM's LoRA kernels. Written with numpy, so the vLLM venv needs no peft."""
+RANDOM_SEED = 0
+RANDOM_B_STD = 0.02  # small next to the base weights, but enough to move greedy outputs through 28 layers
+
+
+def _write_adapter(cfg: dict, out: Path, model_config: dict, make) -> Path:
+    """A PEFT LoRA adapter with the run's rank and target modules; make(kind, shape, fan_in) gives each weight.
+    Written with numpy, so the vLLM venv needs no peft."""
     import json
 
-    import numpy as np
     from safetensors.numpy import save_file
 
     lc = cfg["lora"]
@@ -181,8 +184,8 @@ def write_zero_adapter(cfg: dict, out: Path, model_config: dict) -> Path:
             part = "self_attn" if mod in _ATTN else "mlp"
             fan_in, fan_out = _shape(mod, model_config)
             key = f"base_model.model.model.layers.{layer}.{part}.{mod}"
-            tensors[f"{key}.lora_A.weight"] = np.zeros((r, fan_in), dtype=np.float32)
-            tensors[f"{key}.lora_B.weight"] = np.zeros((fan_out, r), dtype=np.float32)
+            tensors[f"{key}.lora_A.weight"] = make("A", (r, fan_in), fan_in)
+            tensors[f"{key}.lora_B.weight"] = make("B", (fan_out, r), fan_in)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     save_file(tensors, str(out / "adapter_model.safetensors"))
@@ -192,6 +195,26 @@ def write_zero_adapter(cfg: dict, out: Path, model_config: dict) -> Path:
         "base_model_name_or_path": cfg["model"]["name"], "modules_to_save": None, "use_rslora": False,
         "use_dora": False, "inference_mode": True}, indent=2))
     return out
+
+
+def write_zero_adapter(cfg: dict, out: Path, model_config: dict) -> Path:
+    """Every weight zero: it must change no output, but a request with it runs vLLM's LoRA kernels."""
+    import numpy as np
+
+    return _write_adapter(cfg, out, model_config, lambda kind, shape, fan_in: np.zeros(shape, dtype=np.float32))
+
+
+def write_random_adapter(cfg: dict, out: Path, model_config: dict, seed: int = RANDOM_SEED) -> Path:
+    """Small seeded random weights: it must change some output, or the LoRA path does nothing."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+
+    def make(kind, shape, fan_in):
+        std = fan_in ** -0.5 if kind == "A" else RANDOM_B_STD
+        return rng.normal(0.0, std, size=shape).astype(np.float32)
+
+    return _write_adapter(cfg, out, model_config, make)
 
 
 def _broken(text: str) -> str | None:
@@ -205,34 +228,37 @@ def _broken(text: str) -> str | None:
     return None
 
 
-def smoke_check(base: list[str], lora: list[str]) -> list[str]:
-    """Problems with the smoke outputs: none empty or degenerate; SQL in at least 3 of 4 base outputs; the zero
-    adapter leaves at least 3 of 4 outputs identical (one fp16 tie may differ)."""
-    problems = [f"{name} {i}: {why}" for name, texts in (("base", base), ("lora", lora))
-                for i, t in enumerate(texts) if (why := _broken(t))]
+def smoke_check(base: list[str], zero: list[str], random: list[str]) -> list[str]:
+    """Problems with the smoke outputs: base outputs neither empty nor degenerate; SQL in at least 3 of 4 base
+    outputs; the zero adapter leaves every output identical (same engine, same batch), so its outputs pass the same
+    checks; the random adapter changes at least one (its outputs may be any text)."""
+    problems = [f"base {i}: {why}" for i, t in enumerate(base) if (why := _broken(t))]
     n = len(base)
     if sum("SELECT" in t.upper() for t in base) < n - 1:
         problems.append("fewer than 3 of 4 base outputs contain SELECT")
-    if sum(a == b for a, b in zip(base, lora, strict=True)) < n - 1:
-        problems.append("the zero adapter changed more than one output: LoRA kernels suspect")
+    if any(a != b for a, b in zip(base, zero, strict=True)):
+        problems.append("the zero adapter changed an output: LoRA kernels suspect")
+    if all(a == b for a, b in zip(base, random, strict=True)):
+        problems.append("the random adapter changed no output: the LoRA path does nothing")
     return problems
 
 
 def vllm_smoke(cfg: dict, rows: list[dict], tok, out: Path, model_config: dict) -> dict:
-    """Start vLLM exactly as the eval does (LoRA on), generate for SMOKE_ROWS base prompts and the same prompts
-    through a zero adapter, and check the outputs."""
+    """Start vLLM exactly as the eval does (LoRA on), generate for SMOKE_ROWS base prompts, then the same prompts
+    through a zero adapter and a small seeded random adapter, and check the outputs."""
     import json
 
     out = Path(out)
-    adapter = write_zero_adapter(cfg, out / "zero_adapter", model_config)
+    zero = write_zero_adapter(cfg, out / "zero_adapter", model_config)
+    rand = write_random_adapter(cfg, out / "random_adapter", model_config)
     prompts = build_prompts(rows[:SMOKE_ROWS], cfg, tok, "raw")
-    passes = [Pass("base"), Pass("smoke-lora", adapter=adapter)]
+    passes = [Pass("base"), Pass("smoke-zero", adapter=zero), Pass("smoke-random", adapter=rand)]
     start = time.monotonic()
-    outs, meta = vllm_generate(cfg, passes, {"base": prompts, "smoke-lora": prompts}, tok.stop_ids)
-    base = [o["text"] for o in outs["base"]]
-    lora = [o["text"] for o in outs["smoke-lora"]]
-    report = {"n": len(prompts), "problems": smoke_check(base, lora), "base": base, "lora": lora,
-              "wall_s": time.monotonic() - start, "engine_version": meta["engine_version"],
-              "engine_args": meta["engine_args"]}
+    outs, meta = vllm_generate(cfg, passes, {p.label: prompts for p in passes}, tok.stop_ids)
+    texts = {p.label: [o["text"] for o in outs[p.label]] for p in passes}
+    report = {"n": len(prompts), "problems": smoke_check(texts["base"], texts["smoke-zero"], texts["smoke-random"]),
+              "base": texts["base"], "zero": texts["smoke-zero"], "random": texts["smoke-random"],
+              "random_seed": RANDOM_SEED, "random_b_std": RANDOM_B_STD, "wall_s": time.monotonic() - start,
+              "engine_version": meta["engine_version"], "engine_args": meta["engine_args"]}
     (out / "smoke.json").write_text(json.dumps(report, indent=2))
     return report
