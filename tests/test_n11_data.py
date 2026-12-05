@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "gretel_sample"
 # Hash of the prepared fixture with seed 0 and val_size 3. Changes only when the fixture, the kept fields,
 # the split or the hashing changes; any of those must be a deliberate edit here too.
-FIXTURE_HASH = "e97c9329745b170fb32378239f4762753959a6015b8284a4e12a74c9ec3106ea"
+FIXTURE_HASH = "85fd890838dd13e32d7d27fade4c4d355a22e82c33d2ab4df61d110e568124b5"
 
 
 def _rows():
@@ -20,8 +20,8 @@ def _rows():
 
 def test_eval_filter_keeps_only_rows_that_execute_in_sqlite():
     kept, dropped = data.filter_eval(_rows()["test"])
-    assert [r["id"] for r in kept] == [201, 202, 203, 204, 205, 209, 210, 213]
-    assert dropped == [206, 207, 208, 211, 212]
+    assert [r["id"] for r in kept] == [201, 202, 203, 204, 205, 209, 210]
+    assert dropped == [206, 207, 208, 211, 212, 213]
 
 
 def test_eval_filter_drops_queries_with_empty_or_null_gold_results():
@@ -31,11 +31,23 @@ def test_eval_filter_drops_queries_with_empty_or_null_gold_results():
     assert data.eval_drop_reason(by_id[207]) == data.eval_drop_reason(by_id[208]) == "gold_fails"
     assert data.eval_drop_reason(by_id[211]) == "empty_or_null_result"  # no rows
     assert data.eval_drop_reason(by_id[212]) == "empty_or_null_result"  # one row, all NULL
-    assert data.eval_drop_reason(by_id[213]) is None  # DELETE that changes nothing: data-changing, kept
     assert data.eval_drop_reason(by_id[203]) is None and data.eval_drop_reason(by_id[201]) is None
     assert data.eval_drop_reason({**by_id[201], "sql": "SELECT NULL, NULL FROM plots"}) == "empty_or_null_result"
     assert data.eval_drop_reason({**by_id[201], "sql": "SELECT NULL, 1"}) is None  # one non-NULL value is enough
     assert data.eval_drop_reason({**by_id[201], "sql": "SELECT 0"}) is None  # zero is a value
+
+
+def test_eval_filter_drops_changes_that_leave_the_database_unchanged():
+    """D-8 (owner, 2026-12-06): a data- or schema-changing gold that leaves the database as it was is matched by any
+    no-op output, so the row is dropped. Real changes stay."""
+    by_id = {r["id"]: r for r in _rows()["test"]}
+    assert data.eval_drop_reason(by_id[213]) == "noop_change"  # DELETE that matches no row
+    assert data.eval_drop_reason(by_id[203]) is None and data.eval_drop_reason(by_id[209]) is None  # real changes
+    assert data.eval_drop_reason({**by_id[209], "sql": "UPDATE stops SET name = name"}) == "noop_change"
+    assert data.eval_drop_reason({**by_id[209], "sql": "UPDATE stops SET name = 'Quay' WHERE stop_id = 1"}) \
+        == "noop_change"  # the value it already had
+    assert data.eval_drop_reason({**by_id[209], "sql": "INSERT INTO stops SELECT * FROM stops WHERE 0"}) == "noop_change"
+    assert data.eval_drop_reason({**by_id[209], "sql": "CREATE INDEX ix ON stops (route)"}) is None  # schema change
 
 
 def test_executes_in_sqlite_checks_context_and_gold_separately():
@@ -91,12 +103,12 @@ def test_prepare_writes_splits_and_manifest_that_read_back(tmp_path):
     prepared = data.prepare(_rows(), seed=0, val_size=3, source="fixture")
     data.write_prepared(prepared, tmp_path)
     manifest = json.loads((tmp_path / "manifest.json").read_text())
-    assert manifest["counts"] == {"train": 9, "val": 3, "eval": 8, "eval_dropped": 5}
-    assert manifest["eval_dropped_ids"] == [206, 207, 208, 211, 212]
-    assert manifest["eval_dropped_by_reason"] == {"context_fails": 1, "gold_fails": 2, "empty_or_null_result": 2}
-    # Trivial predictions scored on the kept set (D-4, D-7): the no-op DELETE (213) is matched by any no-op query.
-    assert manifest["trivial_baselines"] == {"SELECT 1 WHERE 0": 12.5, "SELECT 1": 0.0}
-    assert manifest["eval_noop_changes"] == 1
+    assert manifest["counts"] == {"train": 9, "val": 3, "eval": 7, "eval_dropped": 6}
+    assert manifest["eval_dropped_ids"] == [206, 207, 208, 211, 212, 213]
+    assert manifest["eval_dropped_by_reason"] == {"context_fails": 1, "gold_fails": 2, "empty_or_null_result": 2,
+                                                  "noop_change": 1}
+    # Trivial predictions scored on the kept set (D-4, D-7, D-8): with no-op changes gone, a no-op scores nothing.
+    assert manifest["trivial_baselines"] == {"SELECT 1 WHERE 0": 0.0, "SELECT 1": 0.0}
     assert manifest["data_hash"] == prepared.data_hash and manifest["seed"] == 0 and manifest["source"] == "fixture"
     back = data.read_prepared(tmp_path)
     assert back.splits == prepared.splits and back.data_hash == prepared.data_hash

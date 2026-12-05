@@ -55,26 +55,33 @@ def eval_drop_reason(row: dict) -> str | None:
     - context_fails: `sql_context` does not run in a fresh SQLite database (D-2);
     - gold_fails: the gold SQL does not run on it (D-2);
     - empty_or_null_result: the gold SQL is a query whose result is empty or all NULL, which any empty or NULL
-      prediction would match (D-7, owner). Data-changing and schema-changing rows stay, scored by end state (D-6).
+      prediction would match (D-7, owner);
+    - noop_change: the gold SQL is not a query and leaves the database (data and schema) exactly as it was, which
+      any no-op prediction would match (D-8, owner).
+    Real data- and schema-changing rows stay, scored by end state (D-6).
     """
     try:
         con = sqlrun.database(row.get("sql_context", ""))
     except sqlrun.SqlError:
         return "context_fails"
     try:
+        before = sqlrun.state(con)
         rows, is_query = sqlrun.execute(con, row.get("sql", ""))
+        after = None if is_query else sqlrun.state(con)
     except sqlrun.SqlError:
         return "gold_fails"
     finally:
         con.close()
     if is_query and all(v is None for r in rows for v in r):
         return "empty_or_null_result"
+    if not is_query and after == before:
+        return "noop_change"
     return None
 
 
 def executes_in_sqlite(row: dict) -> bool:
     """True when the row's `sql_context` runs in a fresh SQLite database and its gold SQL then runs on it."""
-    return eval_drop_reason(row) in (None, "empty_or_null_result")
+    return eval_drop_reason(row) not in ("context_fails", "gold_fails")
 
 
 def filter_eval(rows: list[dict]) -> tuple[list[dict], list]:
@@ -86,17 +93,6 @@ def filter_eval(rows: list[dict]) -> tuple[list[dict], list]:
         else:
             dropped.append(r["id"])
     return kept, dropped
-
-
-def _changes_nothing(row: dict) -> bool:
-    """A kept non-query row whose gold SQL leaves the database exactly as it was."""
-    con = sqlrun.database(row["sql_context"])
-    try:
-        before = sqlrun.state(con)
-        _, is_query = sqlrun.execute(con, row["sql"])
-        return not is_query and sqlrun.state(con) == before
-    finally:
-        con.close()
 
 
 TRIVIAL = ("SELECT 1 WHERE 0", "SELECT 1")
@@ -126,17 +122,17 @@ def prepare(raw: dict[str, list[dict]], seed: int, val_size: int, source: str = 
     kept = sorted((_keep(r) for r in raw["test"] if reasons[r["id"]] is None), key=lambda r: r["id"])
     dropped = sorted(i for i, why in reasons.items() if why is not None)
     by_reason = {why: sum(1 for w in reasons.values() if w == why)
-                 for why in ("context_fails", "gold_fails", "empty_or_null_result")}
+                 for why in ("context_fails", "gold_fails", "empty_or_null_result", "noop_change")}
     splits = {"train": train, "val": val, "eval": kept}
     h = data_hash(splits)
     manifest = {
         "dataset": DATASET, "source": source, "revision": revision, "seed": seed, "val_size": val_size,
-        "eval_filter": ("sql_context and gold SQL execute in SQLite (sandboxed, in memory); query rows whose gold "
-                        "result is empty or all NULL dropped (D-7); data-changing rows kept (D-6)"),
+        "eval_filter": ("sql_context and gold SQL execute in SQLite (sandboxed, in memory); dropped: query rows "
+                        "whose gold result is empty or all NULL (D-7) and non-query rows whose gold leaves the "
+                        "database unchanged (D-8)"),
         "sqlite_version": sqlrun.sqlite3.sqlite_version, "fields": list(KEEP_FIELDS),
         "counts": {"train": len(train), "val": len(val), "eval": len(kept), "eval_dropped": len(dropped)},
         "eval_dropped_ids": dropped, "eval_dropped_by_reason": by_reason, "data_hash": h,
-        "eval_noop_changes": sum(1 for r in kept if _changes_nothing(r)),
         "trivial_baselines": {p: evaluate.score(kept, [p] * len(kept)).exec_acc for p in TRIVIAL} if kept else {},
     }
     return Prepared(splits=splits, data_hash=h, manifest=manifest)

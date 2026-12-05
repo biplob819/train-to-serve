@@ -17,5 +17,7 @@
   8. Minor fixes: ORDER BY detection ignores literals and comments; row-order test added; dataset revision pinned; quality table carries ibench's QUALITY columns (D-5 amended).
 - 2026-12-05: a real-data check found that the stricter authorizer refused ALTER TABLE DROP COLUMN / RENAME, which touch the temp schema table internally. Fixed with test cases: only that table may be read or rewritten.
 
+- 2026-12-06: owner's D-8: no-op changes dropped from the held-out set (prereg, prep, test). Real prep: 3,579 kept; `SELECT 1 WHERE 0` 0.0, `SELECT 1` 4.67 (167 real answers of 1).
+
 ## Open questions for the owner
-- None blocking. For information (D-4): 133 kept data-changing rows have gold SQL that changes nothing (for example a DELETE that matches no row). Any no-op prediction matches them, which is the 3.58-point `SELECT 1 WHERE 0` baseline. D-6 keeps them; drop them only if the owner says so.
+- None.

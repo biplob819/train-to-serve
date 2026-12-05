@@ -137,7 +137,7 @@ def test_score_reports_execution_accuracy_and_valid_rate():
 def test_gold_sql_scores_full_marks_on_the_filtered_fixture():
     kept, _ = data.filter_eval(data.load_local(ROOT / "tests" / "fixtures" / "gretel_sample")["test"])
     s = evaluate.score(kept, [r["sql"] for r in kept])
-    assert (s.exec_acc, s.valid_sql_rate, s.n) == (100.0, 100.0, 8)
+    assert (s.exec_acc, s.valid_sql_rate, s.n) == (100.0, 100.0, 7)
     wrong = evaluate.score(kept, ["SELECT 1"] * len(kept))
     assert wrong.exec_acc == 0.0
 

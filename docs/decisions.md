@@ -43,7 +43,7 @@
 
 **Date:** 2026-12-05 (amended the same day after the N1.1 verifier) · **Decided by:** builder (N1.1), engineering call implementing the owner's metric and guard (D-2, D-6, D-7)
 
-**Context:** D-2 and the prereg fix the metric (execution accuracy on the filtered test split) and the guard (the share of outputs that parse as valid SQLite; D-6 says what that means). They do not say how results are compared. The held-out set (D-7) holds 3,152 analytics rows, 39 retrieval rows, 495 data-changing rows and 26 schema-changing rows.
+**Context:** D-2 and the prereg fix the metric (execution accuracy on the filtered test split) and the guard (the share of outputs that parse as valid SQLite; D-6 says what that means). They do not say how results are compared. The held-out set (D-7, D-8) holds 3,152 analytics rows, 39 retrieval rows, 362 data-changing rows and 26 schema-changing rows.
 **Decision:**
 - Prediction and gold each run on their own fresh, in-memory copy of the row's database (`sql_context`).
 - Correct when the rows returned by the last statement match **and** the end state matches.
@@ -51,12 +51,13 @@
   - End state means every schema object (type, name, table). For tables: each column's name, affinity, NOT NULL, default and primary-key position, their indexes (unique, partial, key columns), and their rows. For views: columns and rows. For explicit indexes and triggers: their SQL, normalised for case, spacing and IF NOT EXISTS. So data-changing and schema-changing gold SQL is scored on what it does.
 - Valid SQL (D-6): after stripping whitespace and a code fence, every statement compiles (SQLite prepare, via EXPLAIN) against the schema as the earlier statements left it.
 - Model output is untrusted (sqlrun.py). The authorizer allows only plain reads, writes and schema changes on the row's own database: no pragmas, no ATTACH/DETACH, no temp objects, no virtual tables, no load_extension or file functions. Limits: 2 s wall clock per database (progress handler plus interrupt timer), 20M VM steps, 100 KB per value, 1,000-byte LIKE/GLOB patterns (so one VM step stays cheap), 2,500 pages, temp storage in memory, a 128 MB process-wide SQLite heap limit, and 50,000 rows or 16 MB fetched per statement.
-- Checks on the real held-out set (3,712 rows, results/data/gretel_manifest.json):
+- Checks on the real held-out set (3,579 rows after D-8, results/data/gretel_manifest.json):
   - gold scored against itself: 100.0 execution accuracy and 100.0 valid SQL;
-  - trivial predictions: `SELECT 1` scores 4.50 and `SELECT 1 WHERE 0` scores 3.58. The second is exactly the 133 data-changing rows whose gold SQL changes nothing (for example a DELETE that matches no row), which any no-op matches.
+  - trivial predictions: `SELECT 1 WHERE 0` scores 0.0. `SELECT 1` scores 4.67: 167 rows (4.67%) have the single value 1 as their real gold answer (for example a COUNT of 1). That is a correct answer, not a degenerate match, so those rows stay.
+  - Before D-8, `SELECT 1 WHERE 0` scored 3.58, all from the 133 no-op changes D-8 removed.
 **Strongest argument against:** Comparing schema details (affinity, index keys, trigger text) is stricter than many text-to-SQL harnesses.
 **Why it loses:** Without it, a CREATE INDEX on the wrong column, or a table with the wrong types, scored as correct (verifier finding). The same rule applies to base and adapter.
-**Reopen if:** the owner wants schema-changing rows scored differently, or the no-op data-changing rows (3.58 points) removed.
+**Reopen if:** the owner wants schema-changing rows scored differently.
 
 ## D-5: CPU smoke pipeline design (N1.1)
 
@@ -65,7 +66,7 @@
 **Decision:**
 - The smoke trains a tiny, randomly initialised Qwen2-architecture model (hidden 32, 2 layers) built from a config with a byte tokenizer, so no download. LoRA r=4 on q/k/v/o_proj (Qwen2.5's module names), 2 steps, fp32, CPU, through the HF Trainer (the path the GPU nodes use).
 - Smoke rows are recorded with `simulated = true`: a random model's numbers measure nothing.
-- Split: the dataset's train split, sorted by id and shuffled with seed 0, gives 500 val rows; the eval set is the whole filtered test split (3,712 rows after D-7). The dataset revision is pinned in configs/task.yaml. Prompt template in configs/task.yaml.
+- Split: the dataset's train split, sorted by id and shuffled with seed 0, gives 500 val rows; the eval set is the whole filtered test split (3,579 rows after D-8). The dataset revision is pinned in configs/task.yaml. Prompt template in configs/task.yaml.
 - The registry is SQLite (Tech Spec §3). Triggers abort every UPDATE and DELETE, and `simulated` is NOT NULL with no default. DROP TABLE is not blocked; git history covers it once results/ holds real runs.
 - The prepared data stays local (data/, gitignored); its manifest (counts, hash, revision, dropped ids) is committed in results/data/.
 **Strongest argument against:** A random byte-level model does not exercise the real tokenizer or chat template.
@@ -94,6 +95,14 @@
 **Context:** The N1.1 verifier showed that a query row whose gold result is empty (or all NULL) is matched by any prediction that returns nothing, so those rows reward empty output.
 **Decision:** The held-out set drops query rows (the gold's last statement returns a result set) whose gold result is empty or all NULL. Data-changing and schema-changing rows stay, scored by end state (D-6). The prereg held-out line says so. The trivial-baseline scores (`SELECT 1 WHERE 0`, `SELECT 1`) are reported next to the kept count, in D-4 and the manifest.
 **Effect at revision 740ab236:** 3,712 of 5,851 test rows kept. Dropped: 193 whose context fails, 1,110 whose gold SQL fails, and 836 with an empty or all-NULL gold result.
+
+## D-8: Held-out set also drops changes that leave the database unchanged (owner, 2026-12-06)
+
+**Date:** 2026-12-06 · **Decided by:** the owner, in session, before any measured run
+
+**Context:** After D-7, 133 kept data-changing rows had gold SQL that leaves the test database exactly as it was (for example a DELETE or UPDATE that matches no row). Any no-op output matches them, so they cannot tell models apart. They gave `SELECT 1 WHERE 0` 3.58 points.
+**Decision:** The held-out set also drops non-query rows whose gold SQL leaves the database (data and schema, as compared in D-4) unchanged. Real data- and schema-changing rows stay, scored by end state (D-6). The prereg held-out line says so.
+**Effect at revision 740ab236:** 3,579 of 5,851 test rows kept. Dropped: 193 whose context fails, 1,110 whose gold SQL fails, 836 with an empty or all-NULL gold result (D-7), and 133 no-op changes. Trivial baselines: `SELECT 1 WHERE 0` 0.0, `SELECT 1` 4.67 (real answers of 1; D-4).
 
 ## Owner-written decisions
 
