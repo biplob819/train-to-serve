@@ -77,3 +77,15 @@ def evaluate_promotion(base_correct: list[int], adapter_correct: list[int], base
                 "base_exec_acc": 100.0 * b.mean(), "adapter_exec_acc": 100.0 * a.mean(),
                 "base_valid_sql_rate": 100.0 * bv.mean(), "adapter_valid_sql_rate": 100.0 * av.mean()}
     return d
+
+
+def bootstrap_ci(flags: list[int], seed: int, n_boot: int = N_BOOT, level: float = CI_LEVEL) -> tuple[float, float]:
+    """Percentile CI (points) of one model's rate, for the quality rows. Not part of the promotion rule."""
+    if not flags:
+        raise ValueError("no results")
+    x = 100.0 * np.asarray(flags, dtype=float)
+    rng = np.random.default_rng(seed)
+    means = x[rng.integers(0, len(x), size=(n_boot, len(x)))].mean(axis=1)
+    tail = (1.0 - level) / 2.0
+    lo, hi = np.quantile(means, [tail, 1.0 - tail])
+    return float(round(lo, 9)), float(round(hi, 9))

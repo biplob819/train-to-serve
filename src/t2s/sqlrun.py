@@ -39,7 +39,7 @@ _ALLOWED = {
 }
 _DENIED_FUNCTIONS = {"load_extension", "fts3_tokenizer", "readfile", "writefile", "edit"}
 # Read-only schema pragmas, allowed only while this module reads the end state (never for predicted SQL).
-_STATE_PRAGMAS = {"table_xinfo", "index_list", "index_xinfo"}
+_STATE_PRAGMAS = {"table_xinfo", "index_list", "index_xinfo", "foreign_key_list"}
 
 
 class SqlError(Exception):
@@ -229,7 +229,8 @@ def state(con: Sandbox) -> dict:
 
     - every schema object (type, name, table; names lower-cased as SQLite treats them);
     - tables: each column's name, affinity, NOT NULL, default and primary-key position, their indexes (unique,
-      partial, key columns with order and collation), and their rows (sorted);
+      partial, key columns with order and collation), their foreign keys (target table and columns, ON UPDATE /
+      ON DELETE, MATCH), their CHECK constraints (normalised expressions, N2.1), and their rows (sorted);
     - views: column names and rows; explicit indexes and triggers: their SQL, normalised.
     Views are compared by what they return, not by their wording.
     """
@@ -251,6 +252,30 @@ def state(con: Sandbox) -> dict:
         con.trusted = False
 
 
+_CHECK_SKIP = re.compile(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]", re.DOTALL)
+_CHECK_KEYWORD = re.compile(r"\bcheck\s*\(", re.IGNORECASE)
+
+
+def check_constraints(sql: str | None) -> list[str]:
+    """The CHECK constraints of a CREATE TABLE statement, column- or table-level, as a sorted list of normalised
+    expressions (constraint names ignored). The keyword is found only in code, not in literals or comments."""
+    if not sql:
+        return []
+    code = _CHECK_SKIP.sub(lambda m: " " * len(m.group()), sql)  # same offsets, literals blanked for the search
+    out = []
+    for m in _CHECK_KEYWORD.finditer(code):
+        depth, start = 0, m.end() - 1
+        for i in range(start, len(code)):
+            if code[i] == "(":
+                depth += 1
+            elif code[i] == ")":
+                depth -= 1
+                if depth == 0:
+                    out.append(normalise_sql(sql[start + 1:i]))
+                    break
+    return sorted(out)
+
+
 def _describe(con: Sandbox, kind: str, name: str, sql: str | None) -> object:
     quoted = name.replace('"', '""')
     if kind == "table":
@@ -261,8 +286,14 @@ def _describe(con: Sandbox, kind: str, name: str, sql: str | None) -> object:
             keys = [((r[2] or "").lower(), r[3], (r[4] or "").lower())
                     for r in con.execute("SELECT * FROM pragma_index_xinfo(?)", (idx,)) if r[5]]
             indexes.append((unique, origin, partial, keys))
+        fks: dict[int, list] = {}
+        for fid, seq, target, frm, to, on_update, on_delete, match in con.execute(
+                "SELECT * FROM pragma_foreign_key_list(?)", (name,)):
+            fks.setdefault(fid, []).append((seq, (target or "").lower(), (frm or "").lower(), (to or "").lower(),
+                                            on_update, on_delete, match))
+        foreign = sorted((tuple(sorted(v)) for v in fks.values()), key=repr)
         rows = sorted(_fetch(con.execute(f'SELECT * FROM "{quoted}"')), key=repr)
-        return cols, sorted(indexes, key=repr), rows
+        return cols, sorted(indexes, key=repr), foreign, check_constraints(sql), rows
     if kind == "view":
         cur = con.execute(f'SELECT * FROM "{quoted}"')
         return [d[0].lower() for d in cur.description], sorted(_fetch(cur), key=repr)

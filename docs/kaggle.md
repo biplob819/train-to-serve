@@ -15,3 +15,8 @@ python -c "import torch, transformers, peft; print(torch.__version__, torch.vers
 ```
 
 Record the printed versions in the run's registry config and in docs/compute-log.md. The code needs transformers 4.56 or later (it passes `dtype=` when building a model). If Kaggle's version is older, the N2.1 pre-run review (L-9) decides the fix before any GPU hours are spent.
+
+## N2.1: the eval runs in a separate vLLM venv (D-9)
+
+notebooks/kaggle/n21_lora_1gpu.ipynb trains with Kaggle's own torch, as above, and runs the held-out generation with vLLM in its own venv (`/tmp/vllmvenv`), following inference-bench's reviewed pattern: the vLLM build is chosen from the driver's CUDA version, and t2s goes into the venv with `--no-deps`. Every step runs as its own process with `CUDA_VISIBLE_DEVICES=0`, so the Trainer never wraps DataParallel over the second T4 and training's GPU memory is freed before vLLM starts. The notebook writes `results/n21/session.json`, `pip-freeze.txt` (kernel) and `pip-freeze-vllm.txt` (venv) for docs/compute-log.md.
+

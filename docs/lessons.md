@@ -100,3 +100,12 @@ It also found:
 **What happened:** In the N1.1 re-check, the builder's mutation run swapped `return "INTEGER"` for `return "NUMERIC"`. The swap keeps the file the same size, and the restore landed in the same second. Python checks only a source file's mtime and size before reusing `__pycache__`, so later runs kept executing the mutated code. That can make a mutation look missed, or make the restored code look broken.
 **Why:** Mutation runs edit and restore source files faster than the mtime resolution.
 **Control:** Mutation runs set `PYTHONDONTWRITEBYTECODE=1` and delete `__pycache__` under src/ and tests/ before each run and after each restore. Same-length swaps are no longer trusted without that.
+
+## L-11: A mutation that broke a guard turned a test into a 3 GB download and a hang
+
+**What happened:** In the N2.1 mutation run, the mutation that removed the guard call from `t2s train` let the safety test's CLI call on the real config go on to load Qwen2.5-1.5B from the Hub. The model weights (3.1 GB) were downloaded, which the brief forbade, and the suite hung. The mutation script and its log sat in the shared scratchpad root. Another node's builder ran it by mistake, so two copies edited the same files at once. Killing the hung run left one mutation (the missing guard call in `cmd_train`) applied in the tree. The weights were deleted, the guard call restored, and every mutation's text checked absent before the commit.
+**Why:** A test reached a code path that can use the network, and was safe only while the code under test was correct. The mutation runner had no timeout that killed the whole process tree, no lock, no restore on SIGTERM, and lived where other builders could run it.
+**Control:**
+- Tests that call a guarded entry point stub out model and tokenizer loading (`tests/test_n21_guards.py`), so a broken guard fails in seconds with no network. Mutation runs also set `HF_HUB_OFFLINE=1`.
+- Mutation tools live in a per-node scratch subfolder (`scratchpad/ts-n21/`), never the scratchpad root. They take a lock file (`tmp/mutation.lock`), restore the file on SIGTERM, and kill the whole process group at a 300 s timeout.
+- Before every commit after a mutation run, check that each mutation's original text is present and its mutated text absent.

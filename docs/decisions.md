@@ -104,6 +104,26 @@
 **Decision:** The held-out set also drops non-query rows whose gold SQL leaves the database (data and schema, as compared in D-4) unchanged. Real data- and schema-changing rows stay, scored by end state (D-6). The prereg held-out line says so.
 **Effect at revision 740ab236:** 3,579 of 5,851 test rows kept. Dropped: 193 whose context fails, 1,110 whose gold SQL fails, 836 with an empty or all-NULL gold result (D-7), and 133 no-op changes. Trivial baselines: `SELECT 1 WHERE 0` 0.0, `SELECT 1` 4.67 (real answers of 1; D-4).
 
+## D-9: N2.1 run design: the T4 training settings, vLLM for the held-out eval, explicit decoding, and the guards
+
+**Date:** 2026-12-06 · **Decided by:** builder (N2.1), engineering call implementing the owner's D-2, D-6, D-7, D-8 and the prereg
+
+**Context:** N2.1 is the first measured run: the 1-GPU throughput baseline N3.1 divides by, and the first test of the promotion rule and the 1-point repeatability check. The T4 has no bf16 and no FlashAttention-2. Qwen2.5-Instruct's generation_config.json turns on sampling and repetition_penalty 1.1. Kaggle time is scarce and runs take turns across the workspace.
+**Decision:**
+- **Model:** Qwen2.5-1.5B-Instruct, as D-2 says (the N2.1 brief said "base"; D-2 binds), at Hub revision 989aa798 (pinned in configs/train/lora_1gpu.yaml).
+- **Training:** frozen float16 base, LoRA weights cast to float32, fp16 mixed precision with loss scaling, `attn_implementation: sdpa`, non-reentrant gradient checkpointing, LoRA r=16 / alpha 32 / dropout 0.05 on all seven projections, 1,000 steps at 8 x 2 (16,000 examples), lr 2e-4 cosine with 30 warmup steps, seq_len 512, seed 0 set before the LoRA init. Guards: a memory probe on the longest micro-batch before step 1, a stop on a non-finite loss, and a stop after 20 probe steps if the projected run exceeds 90 minutes.
+- **Throughput:** `tokens_per_s` now counts every non-pad input token (the usual training throughput); N1.1 counted label tokens only. Label tokens/s, samples/s, and a steady-state rate after the probe steps are recorded too.
+- **Eval engine: vLLM** on the T4 for all four passes (base, base-chat, run-a, run-b), in its own venv (inference-bench's install pattern), one engine with `enable_lora`. HF generate on a T4 is about 1-1.5 h per pass for 3,579 rows (about 5 h for four); vLLM is about 10-20 minutes. Set explicitly (L-9): `dtype=float16`, `enable_prefix_caching=False`, `generation_config="vllm"`, temperature 0, top_p 1, repetition_penalty 1.0, stop `###` plus stop ids <|im_end|> and <|endoftext|>, seed 0, prompts as token ids (the same tokenisation as training). HF generate stays as the fallback and the CPU-tested path, with the model's generation config replaced by an explicit greedy one.
+- **Prompt:** the fixed raw template in configs/task.yaml for base and adapters (the prereg comparison). `base-chat` (the same text in Qwen's chat template) is reported as a secondary base number, not used by the promotion rule. The same SQL extraction for every pass: cut at `###`, take a fenced block's content, strip.
+- **Seeded rerun:** run-b, same config and seed, in the same session on the same GPU, after run-a (not in parallel on the second T4, which would contaminate the throughput baseline).
+- **Held-out set on Kaggle:** prep pins the eval rows to the committed manifest's ids (`--eval-ids-from`) and fails unless the data hash matches, so Kaggle's SQLite build cannot change the set. Gold rows that fail or time out at eval time are recorded exclusions, shared by every pass (closes an N1.1 open item).
+- **End state** also compares foreign keys and CHECK constraints (closes an N1.1 open item). No held-out gold declares either, but 15 training rows do, so a tuned model can emit them. Scorer version `t2s-eval-2`. Re-running real prep with the new end state gives the same data hash (b2015433…) and the same drop counts.
+- **Measured-run guard:** a `simulated: false` config refuses to train, generate or score unless prereg has no unfilled slot and the data hash and eval count equal the committed manifest. `t2s bundle` refuses weight files.
+- **GPU samples:** a small nvidia-smi poller in t2s writes ibench's GPU_SAMPLES columns, because ibench is pinned at N5.1 (D-5). N5.1 replaces it with `ibench.gpu` and validates every export against ibench's schemas.
+**Strongest argument against:** the held-out numbers come from vLLM (with its LoRA kernels), not from the HF model that was trained, and fp16 kernels can break rare greedy ties differently.
+**Why it loses:** every pass, base included, goes through the same engine, so the comparison is like for like; N5.1 serves these adapters with vLLM, so the eval matches how they are served.
+**Reopen if:** vLLM does not run on the T4 (then the HF fallback, decided at the pre-run review), or the base model scores near zero under the raw template while base-chat does not (then the owner decides what the promotion rule compares).
+
 ## Owner-written decisions
 
 The owner writes these entries himself, in his own words, once the evidence exists. Build sessions leave them alone and never draft them.

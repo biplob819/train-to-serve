@@ -114,15 +114,23 @@ def data_hash(splits: dict[str, list[dict]]) -> str:
 
 
 def prepare(raw: dict[str, list[dict]], seed: int, val_size: int, source: str = "local",
-            revision: str | None = None) -> Prepared:
+            revision: str | None = None, pinned: dict | None = None) -> Prepared:
+    """Filter, split and hash. With `pinned` (a committed manifest), the eval set is the test rows that manifest kept,
+    by id, without re-running the filter: the held-out set then cannot depend on this machine's SQLite (N2.1)."""
     train, val = split_train_val([_keep(r) for r in raw["train"]], seed, val_size)
     from t2s import evaluate
 
-    reasons = {r["id"]: eval_drop_reason(r) for r in (_keep(x) for x in raw["test"])}
+    if pinned is not None:
+        gone = set(pinned["eval_dropped_ids"])
+        by_id = {r["id"]: ("pinned_drop" if r["id"] in gone else None) for r in raw["test"]}
+        reasons = by_id
+    else:
+        reasons = {r["id"]: eval_drop_reason(r) for r in (_keep(x) for x in raw["test"])}
     kept = sorted((_keep(r) for r in raw["test"] if reasons[r["id"]] is None), key=lambda r: r["id"])
     dropped = sorted(i for i, why in reasons.items() if why is not None)
-    by_reason = {why: sum(1 for w in reasons.values() if w == why)
-                 for why in ("context_fails", "gold_fails", "empty_or_null_result", "noop_change")}
+    by_reason = dict(pinned["eval_dropped_by_reason"]) if pinned is not None else {
+        why: sum(1 for w in reasons.values() if w == why)
+        for why in ("context_fails", "gold_fails", "empty_or_null_result", "noop_change")}
     splits = {"train": train, "val": val, "eval": kept}
     h = data_hash(splits)
     manifest = {
@@ -135,6 +143,10 @@ def prepare(raw: dict[str, list[dict]], seed: int, val_size: int, source: str = 
         "eval_dropped_ids": dropped, "eval_dropped_by_reason": by_reason, "data_hash": h,
         "trivial_baselines": {p: evaluate.score(kept, [p] * len(kept)).exec_acc for p in TRIVIAL} if kept else {},
     }
+    if pinned is not None:
+        manifest["eval_pinned_to"] = pinned["data_hash"]
+        manifest["eval_filter"] = f"pinned to the committed manifest's kept ids ({pinned['data_hash'][:12]}); " \
+                                  + pinned.get("eval_filter", "")
     return Prepared(splits=splits, data_hash=h, manifest=manifest)
 
 

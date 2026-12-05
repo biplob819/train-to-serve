@@ -22,3 +22,13 @@
 - Decisions D-3 (CPU torch on Linux, CI unchanged), D-4 (how execution accuracy and valid SQL are computed), D-5 (smoke design). TS-01 proofs cited; row left `building` for the verifier.
 - 2026-12-05 (verifier FAIL, fixed): sandbox rebuilt as an allow-list (no pragmas, temp objects, extensions or file functions) with a wall-clock deadline, a cap on LIKE/GLOB pattern length, page, heap and fetch caps; end state now compares column affinity, constraints, index keys and trigger SQL; ORDER BY detection ignores literals and comments; registry blocks REPLACE/UPSERT and the database enforces `simulated`; quality table carries ibench's QUALITY columns; training stack moved to the `train` group with docs/kaggle.md (D-3 amended); owner's D-7 (drop empty/all-NULL query results) in prereg and prep: 3,712 rows kept, trivial baselines 4.50 / 3.58; dataset revision pinned in configs/task.yaml. Registry schema version 2, refused on mismatch. L-10: mutation runs disable bytecode caching.
 - 2026-12-06: owner's D-8: the held-out set also drops data-changing rows whose gold SQL leaves the database unchanged (prereg, prep, test). Real prep: 3,579 kept; trivial baselines `SELECT 1 WHERE 0` 0.0, `SELECT 1` 4.67 (real answers of 1).
+
+## [N2.1] 1-GPU LoRA baseline (built to the measured run; the Kaggle run is pending)
+
+- 2026-12-06: training path for Qwen2.5-1.5B-Instruct on one T4 (configs/train/lora_1gpu.yaml): float16 base with float32 LoRA weights, fp16 mixed precision, sdpa attention, gradient checkpointing, seeded LoRA init; memory probe, non-finite-loss stop and a projected-time budget guard; per-run summary (wall time, tokens/s, peak GPU memory), loss curve and 1 Hz GPU samples in ibench's columns.
+- `t2s generate` (vLLM with every setting explicit, or batched HF greedy), `t2s score` (shared gold outcomes, exclusions, by-type scores, promotion rule, repeatability, quality rows), `t2s bundle` (refuses weights), `t2s prep --eval-ids-from` (held-out set pinned to the committed manifest), `t2s gold-timing`.
+- N1.1 open items closed: a failing or timed-out gold is a recorded exclusion; gold timing recorded (laptop: p50 0.17 ms, p99 0.38 ms, max 71 ms against the 2 s limit); end state compares foreign keys and CHECK constraints (scorer `t2s-eval-2`; real prep hash unchanged).
+- Measured-run guard (prereg filled, committed data hash) on train, generate and score.
+- Kaggle notebook notebooks/kaggle/n21_lora_1gpu.ipynb, pinned to tag `t2s-n21-v1`, with a time budget per step.
+- `check_results` recomputes every committed number from the per-row flags; TS-02's contract proof skips until the measured run is committed. D-9.
+

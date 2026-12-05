@@ -1,8 +1,13 @@
 """LoRA training with the HF Trainer; metrics stream into the run registry.
 
-N1.1 scope: method `lora`, 1 device. The smoke config (`model.kind: tiny`) builds a tiny, randomly initialised
-Qwen2-architecture causal LM and a byte tokenizer locally, so the CPU smoke needs no download. The same code
-path takes `model.kind: hf` (a Hub model and its tokenizer) for the GPU nodes.
+Method `lora`, 1 device. The smoke config (`model.kind: tiny`) builds a tiny, randomly initialised Qwen2-architecture
+causal LM and a byte tokenizer locally, so the CPU smoke needs no download. `model.kind: hf` loads a Hub model at a
+pinned revision (N2.1: Qwen2.5-1.5B-Instruct on a T4) with its dtype and attention implementation set explicitly.
+
+N2.1 on a T4: frozen float16 base, LoRA weights in float32 (fp16 mixed precision's grad scaler refuses float16
+gradients), sdpa attention (no FlashAttention-2 on sm75), non-reentrant gradient checkpointing, seeded before the
+LoRA init. Guards stop a run on a non-finite loss, or after the probe steps when the projected run would overrun
+its time budget.
 """
 
 from __future__ import annotations
@@ -10,8 +15,10 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,7 +51,7 @@ def load_config(path: Path) -> dict:
     if not isinstance(cfg.get("simulated"), bool):
         raise TypeError(f"{path}: `simulated` must be set to true or false explicitly")
     if cfg.get("method") != "lora" or int(cfg.get("gpus", 0)) != 1:
-        raise ValueError(f"{path}: N1.1 supports method lora on 1 device only")
+        raise ValueError(f"{path}: only method lora on 1 device is built so far (N3.1 adds 2 GPUs)")
     return cfg
 
 
@@ -86,21 +93,44 @@ class ByteTokenizer:
         return bytes(out).decode("utf-8", errors="replace")
 
 
+    @property
+    def stop_ids(self) -> list[int]:
+        return [self.eos_token_id]
+
+    def chat(self, text: str) -> str:
+        raise ValueError("the byte tokenizer has no chat template")
+
+
 class HFTokenizer:
-    """The same small interface over a Hub tokenizer (GPU nodes)."""
+    """The same small interface over a Hub tokenizer (GPU nodes). `stop_ids` are the tokenizer's eos plus every
+    eos id in the model's generation_config.json (Qwen2.5-Instruct: <|im_end|> and <|endoftext|>)."""
 
-    def __init__(self, name: str):
-        from transformers import AutoTokenizer
+    def __init__(self, name: str, revision: str | None = None):
+        from transformers import AutoTokenizer, GenerationConfig
 
-        self.tok = AutoTokenizer.from_pretrained(name)
+        self.tok = AutoTokenizer.from_pretrained(name, revision=revision)
         self.eos_token_id = self.tok.eos_token_id
         self.pad_token_id = self.tok.pad_token_id if self.tok.pad_token_id is not None else self.tok.eos_token_id
+        try:
+            eos = GenerationConfig.from_pretrained(name, revision=revision).eos_token_id
+        except OSError:  # no generation_config.json
+            eos = None
+        eos = [] if eos is None else [eos] if isinstance(eos, int) else list(eos)
+        self._stop = sorted({self.eos_token_id, *eos})
+
+    @property
+    def stop_ids(self) -> list[int]:
+        return list(self._stop)
 
     def encode(self, text: str) -> list[int]:
         return self.tok.encode(text, add_special_tokens=False)
 
     def decode(self, ids: list[int]) -> str:
         return self.tok.decode(ids, skip_special_tokens=True)
+
+    def chat(self, text: str) -> str:
+        return self.tok.apply_chat_template([{"role": "user", "content": text}], tokenize=False,
+                                            add_generation_prompt=True)
 
 
 def build_base(cfg: dict):
@@ -118,10 +148,17 @@ def build_base(cfg: dict):
                            num_key_value_heads=m["num_key_value_heads"],
                            max_position_embeddings=int(cfg["train"]["seq_len"]) + int(cfg["eval"]["max_new_tokens"]),
                            tie_word_embeddings=True, pad_token_id=tok.pad_token_id, eos_token_id=tok.eos_token_id)
-        model = AutoModelForCausalLM.from_config(conf, dtype=torch.float32)
+        extra = {"attn_implementation": m["attn_implementation"]} if m.get("attn_implementation") else {}
+        model = AutoModelForCausalLM.from_config(conf, dtype=getattr(torch, m.get("dtype", "float32")), **extra)
         return model, tok
     if m["kind"] == "hf":
-        return AutoModelForCausalLM.from_pretrained(m["name"]), HFTokenizer(m["name"])
+        for key in ("dtype", "attn_implementation"):
+            if not m.get(key):
+                raise ValueError(f"model.{key} must be set explicitly for a Hub model (T4: float16, sdpa)")
+        model = AutoModelForCausalLM.from_pretrained(m["name"], revision=m.get("revision"),
+                                                     dtype=getattr(torch, m["dtype"]),
+                                                     attn_implementation=m["attn_implementation"])
+        return model, HFTokenizer(m["name"], m.get("revision"))
     raise ValueError(f"unknown model kind {m['kind']!r}")
 
 
@@ -131,6 +168,47 @@ def lora_config(cfg: dict):
     lc = cfg["lora"]
     return LoraConfig(r=lc["r"], lora_alpha=lc["alpha"], lora_dropout=lc["dropout"],
                       target_modules=list(lc["target_modules"]), task_type="CAUSAL_LM")
+
+
+def prepare_model(base, cfg: dict):
+    """LoRA on the base, seeded first (the LoRA A matrices are drawn at random). Trainable weights are float32 even
+    on a float16 base: fp16 mixed precision's grad scaler cannot unscale float16 gradients."""
+    import torch
+    from peft import get_peft_model
+    from transformers import set_seed
+
+    set_seed(int(cfg["train"]["seed"]))
+    model = get_peft_model(base, lora_config(cfg))
+    for p in model.parameters():
+        if p.requires_grad and p.dtype != torch.float32:
+            p.data = p.data.float()
+    if cfg["train"].get("gradient_checkpointing"):
+        model.config.use_cache = False
+        # Enabled here too (the Trainer enables it again), so the memory probe sees the same memory as training.
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    return model
+
+
+def memory_probe(model, examples: list[dict], pad_id: int, micro_batch: int, fp16: bool) -> dict:
+    """One forward and backward pass on the longest micro-batch, before step 1, so an out-of-memory error shows in
+    the first minute rather than at a late step. Gradients are cleared and no weight moves."""
+    import torch
+
+    device = next(model.parameters()).device
+    longest = sorted(examples, key=lambda e: len(e["input_ids"]))[-micro_batch:]
+    batch = {k: v.to(device) for k, v in Collator(pad_id)(longest).items()}
+    cuda = device.type == "cuda"
+    if cuda:
+        torch.cuda.reset_peak_memory_stats()
+    model.train()
+    with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=fp16 and cuda):
+        loss = model(**batch).loss
+    loss.backward()
+    model.zero_grad(set_to_none=True)
+    peak = torch.cuda.max_memory_allocated() / 2**20 if cuda else None
+    if cuda:
+        torch.cuda.empty_cache()
+    return {"batch": len(longest), "tokens": int(batch["input_ids"].numel()), "peak_mem_alloc_mb": peak}
 
 
 def load_adapter(cfg: dict, adapter_dir: Path):
@@ -166,7 +244,8 @@ def build_examples(rows: list[dict], tok, template: str, seq_len: int) -> list[d
 class Collator:
     def __init__(self, pad_id: int):
         self.pad_id = pad_id
-        self.tokens = 0  # label tokens seen, for tokens_per_s
+        self.tokens = 0  # non-pad input tokens seen, for tokens_per_s (D-9)
+        self.label_tokens = 0  # tokens that carry the loss (the SQL and eos)
 
     def __call__(self, batch: list[dict]) -> dict:
         import torch
@@ -175,11 +254,87 @@ class Collator:
         ids = [b["input_ids"] + [self.pad_id] * (width - len(b["input_ids"])) for b in batch]
         labels = [b["labels"] + [IGNORE] * (width - len(b["labels"])) for b in batch]
         mask = [[1] * len(b["input_ids"]) + [0] * (width - len(b["input_ids"])) for b in batch]
-        self.tokens += sum(sum(1 for x in b["labels"] if x != IGNORE) for b in batch)
+        self.tokens += sum(len(b["input_ids"]) for b in batch)
+        self.label_tokens += sum(sum(1 for x in b["labels"] if x != IGNORE) for b in batch)
         return {"input_ids": torch.tensor(ids), "labels": torch.tensor(labels), "attention_mask": torch.tensor(mask)}
 
 
 # ---------- training ----------
+
+
+class NonFiniteLoss(RuntimeError):
+    pass
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+def _callback_base():
+    try:
+        from transformers import TrainerCallback
+
+        return TrainerCallback
+    except ImportError:  # pragma: no cover - transformers is in the train group
+        return object
+
+
+class LossGuard(_callback_base()):
+    """Stop at once on a NaN or infinite loss instead of spending the session on a dead run."""
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        if logs and "loss" in logs and not math.isfinite(float(logs["loss"])):
+            raise NonFiniteLoss(f"loss {logs['loss']} at step {state.global_step}")
+
+
+class BudgetGuard(_callback_base()):
+    """After `probe_steps`, project the whole run from the time so far; stop if it would overrun `budget_s`."""
+
+    def __init__(self, max_steps: int, probe_steps: int, budget_s: float | None,
+                 clock: Callable[[], float] = time.monotonic):
+        self.max_steps, self.probe_steps, self.budget_s, self.clock = max_steps, probe_steps, budget_s, clock
+        self.start = 0.0
+        self.projected_s: float | None = None
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        self.start = self.clock()
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if state.global_step != self.probe_steps:
+            return
+        elapsed = self.clock() - self.start
+        self.projected_s = elapsed / self.probe_steps * self.max_steps
+        if self.budget_s is not None and self.projected_s > self.budget_s:
+            raise BudgetExceeded(f"projected {self.projected_s:.0f} s for {self.max_steps} steps after "
+                                 f"{self.probe_steps} probe steps; the budget is {self.budget_s:.0f} s")
+
+
+def training_kwargs(cfg: dict, output_dir: Path) -> dict:
+    """TrainingArguments for the config (a plain dict, so it can be checked without a GPU)."""
+    t = cfg["train"]
+    save_steps = t.get("save_steps")
+    return {
+        "output_dir": str(output_dir), "max_steps": int(t["max_steps"]),
+        "per_device_train_batch_size": int(t["micro_batch"]), "gradient_accumulation_steps": int(t["grad_accum"]),
+        "learning_rate": float(t["lr"]), "lr_scheduler_type": t.get("lr_scheduler", "constant"),
+        "warmup_steps": int(t.get("warmup_steps", 0)), "seed": int(t["seed"]), "data_seed": int(t["seed"]),
+        "logging_steps": 1, "save_strategy": "steps" if save_steps else "no",
+        **({"save_steps": int(save_steps)} if save_steps else {}),
+        "report_to": "none", "disable_tqdm": True, "dataloader_pin_memory": False,
+        "use_cpu": t.get("device", "auto") == "cpu", "optim": "adamw_torch",
+        "fp16": bool(t.get("fp16", False)), "bf16": False,
+        "gradient_checkpointing": bool(t.get("gradient_checkpointing", False)),
+        **({"gradient_checkpointing_kwargs": {"use_reentrant": False}} if t.get("gradient_checkpointing") else {}),
+    }
+
+
+def _versions() -> dict:
+    import peft
+    import torch
+    import transformers
+
+    return {"torch": torch.__version__, "torch_cuda": torch.version.cuda, "transformers": transformers.__version__,
+            "peft": peft.__version__}
 
 
 @dataclass
@@ -189,54 +344,89 @@ class TrainResult:
     adapter_dir: Path
     model: object
     tok: object
+    summary: dict
 
 
-def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry) -> TrainResult:
+def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry, checkpoints: Path | None = None) -> TrainResult:
     import torch
-    from peft import get_peft_model
     from transformers import Trainer, TrainerCallback, TrainingArguments
 
     t = cfg["train"]
     out_dir = Path(out_dir)
     base, tok = build_base(cfg)
-    model = get_peft_model(base, lora_config(cfg))
-    examples = build_examples(prepared.splits["train"], tok, cfg["prompt_template"], int(t["seq_len"]))
+    model = prepare_model(base, cfg)
+    seq_len = int(t["seq_len"])
+    examples = build_examples(prepared.splits["train"], tok, cfg["prompt_template"], seq_len)
     collator = Collator(tok.pad_token_id)
+    cuda = torch.cuda.is_available() and t.get("device", "auto") != "cpu"
+    probe = None
+    if t.get("memory_probe"):
+        if cuda:
+            model.to("cuda")
+        probe = memory_probe(model, examples, tok.pad_token_id, int(t["micro_batch"]), bool(t.get("fp16")))
+    if cuda:
+        torch.cuda.reset_peak_memory_stats()
 
     run_id = registry.start_run(RunRecord(
         method=cfg["method"], model=cfg["model"]["name"], gpus=int(cfg["gpus"]), dist_backend=cfg["dist_backend"],
-        seq_len=int(t["seq_len"]), micro_batch=int(t["micro_batch"]), grad_accum=int(t["grad_accum"]),
+        seq_len=seq_len, micro_batch=int(t["micro_batch"]), grad_accum=int(t["grad_accum"]),
         lr=float(t["lr"]), seed=int(t["seed"]), data_hash=prepared.data_hash, config_hash=config_hash(cfg),
         git_sha=git_sha(), simulated=cfg["simulated"], config_json=json.dumps(cfg, sort_keys=True)))
 
-    started = time.monotonic()
+    clock = {"start": time.monotonic(), "probe": None}
+    probe_steps = int(t.get("probe_steps", 0))
+    per_step = int(t["micro_batch"]) * int(t["grad_accum"])
 
     class ToRegistry(TrainerCallback):
+        def on_train_begin(self, args, state, control, **kwargs):
+            clock["start"] = time.monotonic()
+
+        def on_step_end(self, args, state, control, **kwargs):
+            if state.global_step == probe_steps:
+                clock["probe"] = (time.monotonic(), collator.tokens)
+
         def on_log(self, args, state, control, logs=None, **kwargs):
-            if logs and "loss" in logs:
-                wall = time.monotonic() - started
-                mem = torch.cuda.memory_allocated() / 2**20 if torch.cuda.is_available() else None
+            if logs and "loss" in logs and math.isfinite(float(logs["loss"])):
+                wall = time.monotonic() - clock["start"]
+                mem = torch.cuda.memory_allocated() / 2**20 if cuda else None
                 registry.log_metric(run_id, step=state.global_step, loss=float(logs["loss"]), wall_s=wall,
                                     tokens_per_s=collator.tokens / wall if wall > 0 else None,
-                                    samples_per_s=state.global_step * int(t["micro_batch"]) * int(t["grad_accum"])
-                                    / wall if wall > 0 else None,
+                                    samples_per_s=state.global_step * per_step / wall if wall > 0 else None,
                                     mem_alloc_mb_per_gpu=mem)
 
-    args = TrainingArguments(
-        output_dir=str(out_dir / "trainer"), max_steps=int(t["max_steps"]),
-        per_device_train_batch_size=int(t["micro_batch"]), gradient_accumulation_steps=int(t["grad_accum"]),
-        learning_rate=float(t["lr"]), seed=int(t["seed"]), data_seed=int(t["seed"]), logging_steps=1,
-        save_strategy="no", report_to="none", disable_tqdm=True, dataloader_pin_memory=False,
-        use_cpu=t.get("device", "auto") == "cpu", optim="adamw_torch", lr_scheduler_type="constant",
-        fp16=bool(t.get("fp16", False)), bf16=False)
+    budget = BudgetGuard(int(t["max_steps"]), probe_steps or 1, t.get("time_budget_s"))
+    args = TrainingArguments(**training_kwargs(cfg, Path(checkpoints) if checkpoints else out_dir / "checkpoints"))
     trainer = Trainer(model=model, args=args, train_dataset=examples, data_collator=collator,
-                      callbacks=[ToRegistry()])
+                      callbacks=[LossGuard(), ToRegistry(), budget])
     trainer.train()
+    end = time.monotonic()
+    wall = end - clock["start"]
 
     adapter_dir = out_dir / "adapter"
     model.save_pretrained(str(adapter_dir))
     weights = adapter_dir / "adapter_model.safetensors"
+    sha = hashlib.sha256(weights.read_bytes()).hexdigest()
+    steps = trainer.state.global_step
     adapter_id = registry.add_adapter(AdapterRecord(
-        run_id=run_id, step=trainer.state.global_step, sha256=hashlib.sha256(weights.read_bytes()).hexdigest(),
-        size_mb=weights.stat().st_size / 2**20, path=str(adapter_dir)))
-    return TrainResult(run_id=run_id, adapter_id=adapter_id, adapter_dir=adapter_dir, model=model, tok=tok)
+        run_id=run_id, step=steps, sha256=sha, size_mb=weights.stat().st_size / 2**20, path=str(adapter_dir)))
+    steady = None
+    if clock["probe"] and steps > probe_steps and end > clock["probe"][0]:
+        steady = (collator.tokens - clock["probe"][1]) / (end - clock["probe"][0])
+    summary = {
+        "run_id": run_id, "adapter_id": adapter_id, "adapter_sha256": sha, "adapter_size_mb": weights.stat().st_size / 2**20,
+        "model": cfg["model"]["name"], "model_revision": cfg["model"].get("revision"), "simulated": cfg["simulated"],
+        "config_hash": config_hash(cfg), "data_hash": prepared.data_hash, "seed": int(t["seed"]), "steps": steps,
+        "examples": len(examples), "examples_dropped": len(prepared.splits["train"]) - len(examples),
+        "wall_s": wall, "train_tokens": collator.tokens, "label_tokens": collator.label_tokens,
+        "tokens_per_s": collator.tokens / wall, "label_tokens_per_s": collator.label_tokens / wall,
+        "samples_per_s": steps * per_step / wall, "steady_tokens_per_s": steady, "probe_steps": probe_steps,
+        "projected_s_at_probe": budget.projected_s, "memory_probe": probe,
+        "peak_mem_alloc_mb": torch.cuda.max_memory_allocated() / 2**20 if cuda else None,
+        "peak_mem_reserved_mb": torch.cuda.max_memory_reserved() / 2**20 if cuda else None,
+        "gpu_name": torch.cuda.get_device_name(0) if cuda else "cpu",
+        "fp16": bool(t.get("fp16", False)), "dtype": cfg["model"].get("dtype", "float32"),
+        "attn_implementation": getattr(base.config, "_attn_implementation", None),
+        "gradient_checkpointing": bool(t.get("gradient_checkpointing", False)), "versions": _versions(),
+    }
+    return TrainResult(run_id=run_id, adapter_id=adapter_id, adapter_dir=adapter_dir, model=model, tok=tok,
+                       summary=summary)
