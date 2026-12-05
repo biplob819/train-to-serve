@@ -24,9 +24,9 @@ Tutorials stop at "training finished". This project goes from data to a served, 
 6. **Version everything.** Every run records its config, data hash, seed, metrics and adapter hash in a run registry.
 
 ## Success thresholds (written in docs/prereg.md before the first run)
-- 2-GPU scaling efficiency of at least [X]% of ideal (or the page explains why not).
-- The tuned adapter beats the base model by at least [Y] points on the held-out metric.
-- Multi-LoRA serving adds no more than [Z]% to p50 latency against the base model alone.
+- 2-GPU scaling efficiency of at least 70% of ideal (prereg) (or the page explains why not).
+- The tuned adapter beats the base model by at least 5 points (prereg) on the held-out metric.
+- Multi-LoRA serving adds no more than 20% (prereg) to p50 latency against the base model alone.
 - If a threshold fails, the page says so.
 
 ## Scope
@@ -65,7 +65,7 @@ A static site on GitHub Pages:
 
 ## Evals
 - Held-out metric per checkpoint, scored by EvalKit with the same rubric every time.
-- A seeded rerun reproduces the final metric within [X] points.
+- A seeded rerun reproduces the final metric within 1 point (prereg).
 - The promotion rule is tested with a deliberately bad adapter, which it must block.
 
 ## Metrics on the page
