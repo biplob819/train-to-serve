@@ -17,7 +17,11 @@ from dataclasses import dataclass
 
 from t2s import sqlrun
 
+# Written to quality.evalkit_version. The stub stands in until the EvalKit wrapper (N2.1 / N5.1) replaces it.
+EVALKIT_VERSION = "t2s-evalstub-1"
 _ORDER_BY = re.compile(r"\border\s+by\b", re.IGNORECASE)
+# Comments, string literals and quoted identifiers, removed before looking for ORDER BY.
+_NOT_CODE = re.compile(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]", re.DOTALL)
 
 
 @dataclass
@@ -52,8 +56,13 @@ def _outcome(context: str, sql: str, ordered: bool) -> tuple[list, dict] | None:
         con.close()
 
 
+def gold_is_ordered(gold: str) -> bool:
+    """True when the gold SQL has an ORDER BY in its code (not in a comment, string or quoted name)."""
+    return bool(_ORDER_BY.search(_NOT_CODE.sub(" ", gold)))
+
+
 def execution_match(context: str, gold: str, predicted: str) -> bool:
-    ordered = bool(_ORDER_BY.search(gold))
+    ordered = gold_is_ordered(gold)
     want = _outcome(context, gold, ordered)
     if want is None:
         raise ValueError("gold SQL does not execute; the eval set should have been filtered")

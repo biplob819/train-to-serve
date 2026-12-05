@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Self
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+# Bumped on any change to the tables or triggers below. 2: quality in ibench's long format, insert-key triggers.
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS train_runs (
@@ -42,23 +44,33 @@ CREATE TABLE IF NOT EXISTS adapters (
 );
 CREATE TABLE IF NOT EXISTS quality (
     quality_id INTEGER PRIMARY KEY AUTOINCREMENT, created_utc TEXT NOT NULL,
-    adapter_id TEXT NOT NULL, run_id TEXT, data_hash TEXT NOT NULL CHECK (length(data_hash) = 64),
-    split TEXT NOT NULL, n INTEGER NOT NULL CHECK (n > 0),
-    exec_acc REAL NOT NULL CHECK (exec_acc BETWEEN 0 AND 100),
-    valid_sql_rate REAL NOT NULL CHECK (valid_sql_rate BETWEEN 0 AND 100),
+    adapter_id TEXT NOT NULL, run_id TEXT,
+    model TEXT NOT NULL, precision TEXT NOT NULL, eval_set TEXT NOT NULL,
+    metric TEXT NOT NULL CHECK (metric IN ('exec_acc', 'valid_sql_rate')),
+    score REAL NOT NULL CHECK (score BETWEEN 0 AND 100),
+    ci_low REAL CHECK (ci_low IS NULL OR ci_low <= score),
+    ci_high REAL CHECK (ci_high IS NULL OR ci_high >= score),
+    evalkit_version TEXT NOT NULL,
+    data_hash TEXT NOT NULL CHECK (length(data_hash) = 64), n INTEGER NOT NULL CHECK (n > 0),
     git_sha TEXT NOT NULL CHECK (length(git_sha) > 0),
     simulated INTEGER NOT NULL CHECK (simulated IN (0, 1))
 );
 """
 TABLES = ("train_runs", "train_metrics", "adapters", "quality")
+KEYS = {"train_runs": ("run_id",), "train_metrics": ("run_id", "step"), "adapters": ("adapter_id",),
+        "quality": ("quality_id",)}
+# UPDATE and DELETE abort. INSERT aborts when the key already exists, which stops INSERT OR REPLACE / REPLACE (their
+# implicit delete does not fire delete triggers) and UPSERT before they can rewrite a row.
 APPEND_ONLY = "".join(
     f"CREATE TRIGGER IF NOT EXISTS {t}_no_update BEFORE UPDATE ON {t} "
     f"BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END;\n"
     f"CREATE TRIGGER IF NOT EXISTS {t}_no_delete BEFORE DELETE ON {t} "
     f"BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END;\n"
+    f"CREATE TRIGGER IF NOT EXISTS {t}_no_rewrite BEFORE INSERT ON {t} "
+    f"WHEN EXISTS (SELECT 1 FROM {t} WHERE {' AND '.join(f'{k} = NEW.{k}' for k in KEYS[t])}) "
+    f"BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END;\n"
     for t in TABLES
 )
-
 
 @dataclass
 class RunRecord:
@@ -89,13 +101,21 @@ class AdapterRecord:
 
 @dataclass
 class QualityRecord:
-    adapter_id: str  # "base:<model>" for the base model's row
+    """One metric for one model on one eval set: ibench's QUALITY columns (schema version 1), plus adapter_id
+    ("base:<model>" for the base model's row) and the provenance every row here carries."""
+
+    adapter_id: str
     run_id: str | None
+    model: str
+    precision: str
+    eval_set: str
+    metric: str  # exec_acc | valid_sql_rate
+    score: float  # 0-100
+    ci_low: float | None
+    ci_high: float | None
+    evalkit_version: str
     data_hash: str
-    split: str
     n: int
-    exec_acc: float
-    valid_sql_rate: float
     git_sha: str
     simulated: bool
 
@@ -122,8 +142,15 @@ class Registry:
         self.con = sqlite3.connect(self.path)
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA foreign_keys = ON")
+        version = self.con.execute("PRAGMA user_version").fetchone()[0]
+        empty = self.con.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0
+        if not empty and version != SCHEMA_VERSION:
+            self.con.close()
+            raise ValueError(f"{self.path}: registry schema version {version}, this code writes {SCHEMA_VERSION}; "
+                             "start a new registry file (rows are never migrated in place)")
         with self.con:
             self.con.executescript(SCHEMA + APPEND_ONLY)
+            self.con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def close(self) -> None:
         self.con.close()

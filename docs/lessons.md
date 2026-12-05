@@ -94,3 +94,9 @@ It also found:
 **Control:**
 - Every GPU node gets a pre-run review before the owner spends GPU hours.
 - Engine features the run records (prefix cache, quantisation) are set explicitly in both directions, never left to the engine's defaults.
+
+## L-10: A mutation check can run stale bytecode
+
+**What happened:** In the N1.1 re-check, the builder's mutation run swapped `return "INTEGER"` for `return "NUMERIC"`. The swap keeps the file the same size, and the restore landed in the same second. Python checks only a source file's mtime and size before reusing `__pycache__`, so later runs kept executing the mutated code. That can make a mutation look missed, or make the restored code look broken.
+**Why:** Mutation runs edit and restore source files faster than the mtime resolution.
+**Control:** Mutation runs set `PYTHONDONTWRITEBYTECODE=1` and delete `__pycache__` under src/ and tests/ before each run and after each restore. Same-length swaps are no longer trusted without that.

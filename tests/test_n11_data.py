@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "gretel_sample"
 # Hash of the prepared fixture with seed 0 and val_size 3. Changes only when the fixture, the kept fields,
 # the split or the hashing changes; any of those must be a deliberate edit here too.
-FIXTURE_HASH = "85fd890838dd13e32d7d27fade4c4d355a22e82c33d2ab4df61d110e568124b5"
+FIXTURE_HASH = "e97c9329745b170fb32378239f4762753959a6015b8284a4e12a74c9ec3106ea"
 
 
 def _rows():
@@ -20,8 +20,22 @@ def _rows():
 
 def test_eval_filter_keeps_only_rows_that_execute_in_sqlite():
     kept, dropped = data.filter_eval(_rows()["test"])
-    assert [r["id"] for r in kept] == [201, 202, 203, 204, 205, 209, 210]
-    assert dropped == [206, 207, 208]  # bad context, missing function, missing column
+    assert [r["id"] for r in kept] == [201, 202, 203, 204, 205, 209, 210, 213]
+    assert dropped == [206, 207, 208, 211, 212]
+
+
+def test_eval_filter_drops_queries_with_empty_or_null_gold_results():
+    """D-7 (owner): a query row whose gold result is empty or all NULL is dropped; data-changing rows stay."""
+    by_id = {r["id"]: r for r in _rows()["test"]}
+    assert data.eval_drop_reason(by_id[206]) == "context_fails"
+    assert data.eval_drop_reason(by_id[207]) == data.eval_drop_reason(by_id[208]) == "gold_fails"
+    assert data.eval_drop_reason(by_id[211]) == "empty_or_null_result"  # no rows
+    assert data.eval_drop_reason(by_id[212]) == "empty_or_null_result"  # one row, all NULL
+    assert data.eval_drop_reason(by_id[213]) is None  # DELETE that changes nothing: data-changing, kept
+    assert data.eval_drop_reason(by_id[203]) is None and data.eval_drop_reason(by_id[201]) is None
+    assert data.eval_drop_reason({**by_id[201], "sql": "SELECT NULL, NULL FROM plots"}) == "empty_or_null_result"
+    assert data.eval_drop_reason({**by_id[201], "sql": "SELECT NULL, 1"}) is None  # one non-NULL value is enough
+    assert data.eval_drop_reason({**by_id[201], "sql": "SELECT 0"}) is None  # zero is a value
 
 
 def test_executes_in_sqlite_checks_context_and_gold_separately():
@@ -64,13 +78,49 @@ def test_data_hash_is_stable_and_sensitive():
     assert data.prepare(rows, seed=0, val_size=3).data_hash == a.data_hash, "input order must not change it"
 
 
+def test_eval_rows_are_in_id_order_whatever_the_input_order():
+    rows = _rows()
+    random.Random(5).shuffle(rows["test"])
+    p = data.prepare(rows, seed=0, val_size=3)
+    ids = [r["id"] for r in p.splits["eval"]]
+    assert ids == sorted(ids)
+    assert p.data_hash == FIXTURE_HASH
+
+
 def test_prepare_writes_splits_and_manifest_that_read_back(tmp_path):
     prepared = data.prepare(_rows(), seed=0, val_size=3, source="fixture")
     data.write_prepared(prepared, tmp_path)
     manifest = json.loads((tmp_path / "manifest.json").read_text())
-    assert manifest["counts"] == {"train": 9, "val": 3, "eval": 7, "eval_dropped": 3}
-    assert manifest["eval_dropped_ids"] == [206, 207, 208]
+    assert manifest["counts"] == {"train": 9, "val": 3, "eval": 8, "eval_dropped": 5}
+    assert manifest["eval_dropped_ids"] == [206, 207, 208, 211, 212]
+    assert manifest["eval_dropped_by_reason"] == {"context_fails": 1, "gold_fails": 2, "empty_or_null_result": 2}
+    # Trivial predictions scored on the kept set (D-4, D-7): the no-op DELETE (213) is matched by any no-op query.
+    assert manifest["trivial_baselines"] == {"SELECT 1 WHERE 0": 12.5, "SELECT 1": 0.0}
+    assert manifest["eval_noop_changes"] == 1
     assert manifest["data_hash"] == prepared.data_hash and manifest["seed"] == 0 and manifest["source"] == "fixture"
     back = data.read_prepared(tmp_path)
     assert back.splits == prepared.splits and back.data_hash == prepared.data_hash
     assert set(back.splits["eval"][0]) == set(data.KEEP_FIELDS)
+
+
+def test_prep_pins_the_dataset_revision(monkeypatch, tmp_path):
+    """make prep downloads the revision pinned in configs/task.yaml, never whatever the Hub serves today."""
+    import re
+
+    import yaml
+
+    from t2s import cli
+
+    pinned = yaml.safe_load((ROOT / "configs" / "task.yaml").read_text())["data"]["revision"]
+    assert re.fullmatch(r"[0-9a-f]{40}", pinned)
+    seen = []
+
+    def fake_load_hf(revision=None):
+        seen.append(revision)
+        return data.load_local(FIXTURE), revision
+
+    monkeypatch.setattr(data, "load_hf", fake_load_hf)
+    assert cli.main(["prep", "--source", "hf", "--out", str(tmp_path), "--val-size", "3"]) == 0
+    assert seen == [pinned]
+    assert json.loads((tmp_path / "manifest.json").read_text())["revision"] == pinned
+    assert "--source hf" in (ROOT / "Makefile").read_text() and "--revision" not in (ROOT / "Makefile").read_text()

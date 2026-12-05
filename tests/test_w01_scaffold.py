@@ -8,7 +8,9 @@ NAME = "Train to Serve"
 # Canonical Apache-2.0 text (apache.org LICENSE-2.0 as committed at W0.1); any edit or truncation fails.
 LICENSE_SHA256 = "3f1af09c42387801d84b495627e52026fc78420e8c66ddc3efd5ed065b3cfb9d"
 # The owner's thresholds, as committed. Each must appear verbatim in docs/prereg.md and the PRD must quote them.
-PREREG_VALUES = ['at least 70% of ideal', 'by at least 5 points', 'no more than 20%', 'within 1 point', 'execution accuracy (0-100)', 'gain over the base is at least 5 points', '95% paired bootstrap confidence interval of the gain excludes zero', 'drops no more than 2 points below the base']
+PREREG_VALUES = ['at least 70% of ideal', 'by at least 5 points', 'no more than 20%', 'within 1 point', 'execution accuracy (0-100)', 'gain over the base is at least 5 points', '95% paired bootstrap confidence interval of the gain excludes zero', 'drops no more than 2 points below the base',
+                 # D-7 (owner, 2026-12-05): the held-out filter, added before any measured run.
+                 'minus query rows whose gold result is empty or all-NULL (D-7)']
 PRD_VALUES = ['at least 70% of ideal (prereg)', 'by at least 5 points (prereg)', 'no more than 20% (prereg)', 'within 1 point (prereg)']
 # Unfilled slots: [anything short] (not a markdown link), <X>, {X}, X%, ___, (date), TBD, TODO.
 PLACEHOLDER = re.compile(r"\[[^\]\n]{0,15}\](?!\()|<[A-Za-z?]+>|\{[A-Za-z?]+\}|\bX+(?:\.X+)?%|_{3,}|\(date\)|\bTBD\b|\bTODO\b")

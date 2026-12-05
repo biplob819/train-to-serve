@@ -17,7 +17,7 @@ def test_cpu_smoke_pipeline_end_to_end(tmp_path):
     assert cli.main(["smoke", "--source", str(FIXTURE), "--out", str(out), "--config", str(SMOKE_CONFIG)]) == 0
 
     manifest = json.loads((out / "data" / "manifest.json").read_text())
-    assert manifest["counts"] == {"train": 9, "val": 3, "eval": 7, "eval_dropped": 3}
+    assert manifest["counts"] == {"train": 9, "val": 3, "eval": 8, "eval_dropped": 5}
 
     cfg = train.load_config(SMOKE_CONFIG)
     assert cfg["train"]["max_steps"] == 2 and cfg["model"]["kind"] == "tiny"
@@ -38,9 +38,12 @@ def test_cpu_smoke_pipeline_end_to_end(tmp_path):
         assert adapter["sha256"] == hashlib.sha256(weights.read_bytes()).hexdigest()
         assert adapter["step"] == 2
 
-        (q,) = reg.quality(adapter["adapter_id"])
-        assert q["n"] == 7 and q["data_hash"] == manifest["data_hash"] and q["simulated"] == 1
-        assert 0.0 <= q["exec_acc"] <= 100.0 and 0.0 <= q["valid_sql_rate"] <= 100.0
+        quality = reg.quality(adapter["adapter_id"])
+        assert sorted(q["metric"] for q in quality) == ["exec_acc", "valid_sql_rate"]  # one row per metric
+        for q in quality:
+            assert q["n"] == 8 and q["data_hash"] == manifest["data_hash"] and q["simulated"] == 1
+            assert 0.0 <= q["score"] <= 100.0 and q["model"] == "tiny-qwen2-random" and q["precision"] == "fp32"
+            assert q["eval_set"] == f"gretel-test-filtered@{manifest['data_hash'][:12]}"
 
     # Training moved the adapter: LoRA B starts at zero, so a non-zero B means the optimiser stepped.
     from safetensors.torch import load_file
@@ -51,7 +54,7 @@ def test_cpu_smoke_pipeline_end_to_end(tmp_path):
 
     # The saved adapter is the trained model: reloading it reproduces the eval predictions exactly.
     preds = [json.loads(ln)["prediction"] for ln in (out / "eval" / "predictions.jsonl").read_text().splitlines()]
-    assert len(preds) == 7
+    assert len(preds) == 8
     model, tok = train.load_adapter(cfg, Path(adapter["path"]))
     eval_rows = [json.loads(ln) for ln in (out / "data" / "eval.jsonl").read_text().splitlines()]
     from t2s import evaluate

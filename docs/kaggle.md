@@ -1,0 +1,17 @@
+# Installing on Kaggle (D-3)
+
+Kaggle's GPU image ships its own CUDA build of torch (and transformers). Installing this project must not replace it.
+
+- `pyproject.toml` keeps torch, transformers, peft, accelerate and datasets out of the package metadata. They live in the `train` dependency group, which only `uv sync` installs (laptop and CI, with CPU torch on Linux).
+- On Kaggle, never `uv sync`, and never `pip install .[...]` or `uv pip install -e .` without `--no-deps`. Either could resolve a CPU or a different CUDA torch.
+
+In a notebook cell:
+
+```bash
+git clone https://github.com/biplob819/train-to-serve && cd train-to-serve
+pip install --no-deps -e .            # t2s only; Kaggle's torch, transformers, numpy and pyyaml stay
+python -c "import peft" 2>/dev/null || pip install --no-deps "peft>=0.13"
+python -c "import torch, transformers, peft; print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), transformers.__version__, peft.__version__)"
+```
+
+Record the printed versions in the run's registry config and in docs/compute-log.md. The code needs transformers 4.56 or later (it passes `dtype=` when building a model). If Kaggle's version is older, the N2.1 pre-run review (L-9) decides the fix before any GPU hours are spent.

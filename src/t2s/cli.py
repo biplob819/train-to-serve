@@ -26,7 +26,8 @@ def cmd_prep(a: argparse.Namespace) -> int:
 
     d = yaml.safe_load(TASK_CONFIG.read_text())["data"]
     prepared = _prep(a.source, seed=d["seed"] if a.seed is None else a.seed,
-                     val_size=d["val_size"] if a.val_size is None else a.val_size, revision=a.revision)
+                     val_size=d["val_size"] if a.val_size is None else a.val_size,
+                     revision=a.revision or d["revision"])
     data.write_prepared(prepared, Path(a.out))
     print(json.dumps({"counts": prepared.manifest["counts"], "data_hash": prepared.data_hash}, indent=2))
     return 0
@@ -44,11 +45,18 @@ def evaluate_adapter(cfg: dict, result: train.TrainResult, prepared: data.Prepar
     (out / "scores.json").write_text(json.dumps({"adapter_id": result.adapter_id, "n": s.n, "exec_acc": s.exec_acc,
                                                  "valid_sql_rate": s.valid_sql_rate,
                                                  "simulated": cfg["simulated"]}, indent=2) + "\n")
-    registry.add_quality(QualityRecord(adapter_id=result.adapter_id, run_id=result.run_id,
-                                       data_hash=prepared.data_hash, split="eval", n=s.n, exec_acc=s.exec_acc,
-                                       valid_sql_rate=s.valid_sql_rate, git_sha=train.git_sha(),
-                                       simulated=cfg["simulated"]))
+    sha = train.git_sha()
+    for metric, value in (("exec_acc", s.exec_acc), ("valid_sql_rate", s.valid_sql_rate)):
+        registry.add_quality(QualityRecord(
+            adapter_id=result.adapter_id, run_id=result.run_id, model=cfg["model"]["name"],
+            precision="fp16" if cfg["train"].get("fp16") else "fp32", eval_set=eval_set_name(prepared),
+            metric=metric, score=value, ci_low=None, ci_high=None, evalkit_version=evaluate.EVALKIT_VERSION,
+            data_hash=prepared.data_hash, n=s.n, git_sha=sha, simulated=cfg["simulated"]))
     return s
+
+
+def eval_set_name(prepared: data.Prepared) -> str:
+    return f"gretel-test-filtered@{prepared.data_hash[:12]}"
 
 
 def cmd_train(a: argparse.Namespace) -> int:
@@ -85,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--out", default="data/processed")
     pr.add_argument("--seed", type=int)
     pr.add_argument("--val-size", type=int)
-    pr.add_argument("--revision", help="dataset revision to pin (default: the Hub's current one, recorded)")
+    pr.add_argument("--revision", help="dataset revision (default: the one pinned in configs/task.yaml)")
     pr.set_defaults(fn=cmd_prep)
     tr = sub.add_parser("train", help="LoRA training on prepared data")
     tr.add_argument("--config", required=True)

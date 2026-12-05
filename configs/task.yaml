@@ -3,6 +3,7 @@ dataset: gretelai/synthetic_text_to_sql
 metric: execution_accuracy  # on the test split filtered to rows whose gold SQL runs in SQLite (prereg)
 prompt_template: "### Schema\n{sql_context}\n### Question\n{sql_prompt}\n### SQLite\n"
 data:
+  revision: 740ab236e64503fba51be1101df7a1be83bf455d  # pinned Hub revision of the dataset (pulled 2026-12-05)
   seed: 0
   val_size: 500  # carved from the dataset's train split with the seed above
 eval:

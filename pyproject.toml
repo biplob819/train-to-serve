@@ -6,17 +6,19 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
-    "accelerate>=1.16.0",
-    "datasets>=5.2.0",
-    "numpy>=2.4.6",
-    "peft>=0.22.0",
-    "pyyaml>=6.0.4",
-    "torch>=2.15.0",
-    "transformers>=5.26.0",
+    "numpy>=1.26",
+    "pyyaml>=6.0",
 ]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
+train = [
+    "accelerate>=1.0",
+    "datasets>=3.0",
+    "peft>=0.13",
+    "torch>=2.4",
+    "transformers>=4.56",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -32,8 +34,12 @@ extend-exclude = ["harness"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-# CI and laptops get CPU-only torch (Linux would otherwise pull the CUDA wheels). Kaggle installs with pip,
-# which ignores these sources and keeps its own CUDA torch. See D-3.
+# D-3: the training stack is the `train` group, not package metadata. `uv sync` (laptop, CI) installs it, with
+# CPU-only torch on Linux (PyPI would pull the CUDA wheels). On Kaggle, `pip install --no-deps -e .` installs t2s
+# only and keeps Kaggle's own CUDA torch, transformers and peft (docs/kaggle.md).
+[tool.uv]
+default-groups = ["dev", "train"]
+
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
