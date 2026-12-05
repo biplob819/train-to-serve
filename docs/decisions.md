@@ -66,6 +66,15 @@
 **Why it loses:** The same code takes `model.kind: hf` at N2.1. The pre-run review (L-9) checks the real tokenizer path before any GPU hours are spent.
 **Reopen if:** the real-model path at N2.1 needs a different training loop.
 
+## D-6: What "valid SQLite" means, and data-changing rows stay (owner, 2026-12-05)
+
+**Date:** 2026-12-05 · **Decided by:** the owner, chosen in session before any measured run
+
+**Decision:**
+1. The promotion guard's "parse as valid SQLite" means SQLite can prepare the query against that row's schema. A made-up table or column counts as invalid. This matches the builder's reading in D-4.
+2. The held-out set keeps its 495 data-changing and 26 schema-changing rows, scored by the database's end state (D-4). The page reports scores split by query type.
+**Why:** hallucinated schema is the typical failure of a weak SQL model, and syntax-only validity would hide it. Keeping every row type matches the training mix, and keeps the prereg's held-out set as written.
+
 ## Owner-written decisions
 
 The owner writes these entries himself, in his own words, once the evidence exists. Build sessions leave them alone and never draft them.
