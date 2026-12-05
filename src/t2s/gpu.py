@@ -7,6 +7,7 @@ validates the exports against ibench's schemas. An unreadable value ("[N/A]") is
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -16,6 +17,12 @@ from pathlib import Path
 
 COLUMNS = ("run_id", "t_s", "gpu_idx", "util_pct", "mem_used_mb", "power_w")  # ibench GPU_SAMPLES
 SMI_ARGS = ["--query-gpu=index,utilization.gpu,memory.used,power.draw", "--format=csv,noheader,nounits"]
+
+
+def smi_args() -> list[str]:
+    """Query only the GPU this process uses: the first of CUDA_VISIBLE_DEVICES (0 when unset)."""
+    dev = (os.environ.get("CUDA_VISIBLE_DEVICES") or "0").split(",")[0].strip() or "0"
+    return [f"--id={dev}", *SMI_ARGS]
 Reader = Callable[[float], list[dict]]
 
 
@@ -43,7 +50,7 @@ def smi_reader() -> Reader | None:
         return None
 
     def read(t_s: float) -> list[dict]:
-        out = subprocess.run(["nvidia-smi", *SMI_ARGS], capture_output=True, text=True, check=True, timeout=10)
+        out = subprocess.run(["nvidia-smi", *smi_args()], capture_output=True, text=True, check=True, timeout=10)
         return parse_smi(out.stdout, t_s)
 
     return read

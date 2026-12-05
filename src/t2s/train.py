@@ -63,7 +63,7 @@ def git_sha(root: Path = ROOT) -> str:
     try:
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True,
                              check=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True,
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root, capture_output=True, text=True,
                                check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
@@ -309,6 +309,14 @@ class BudgetGuard(_callback_base()):
                                  f"{self.probe_steps} probe steps; the budget is {self.budget_s:.0f} s")
 
 
+def require_device(cfg: dict) -> None:
+    """A config that asks for CUDA must get it: never fall back to the CPU without saying so."""
+    import torch
+
+    if cfg["train"].get("device") == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("the config asks for device cuda, but CUDA is not available")
+
+
 def training_kwargs(cfg: dict, output_dir: Path) -> dict:
     """TrainingArguments for the config (a plain dict, so it can be checked without a GPU)."""
     t = cfg["train"]
@@ -352,6 +360,7 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry, chec
     from transformers import Trainer, TrainerCallback, TrainingArguments
 
     t = cfg["train"]
+    require_device(cfg)
     out_dir = Path(out_dir)
     base, tok = build_base(cfg)
     model = prepare_model(base, cfg)
@@ -418,7 +427,8 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry, chec
         "config_hash": config_hash(cfg), "data_hash": prepared.data_hash, "seed": int(t["seed"]), "steps": steps,
         "examples": len(examples), "examples_dropped": len(prepared.splits["train"]) - len(examples),
         "wall_s": wall, "train_tokens": collator.tokens, "label_tokens": collator.label_tokens,
-        "tokens_per_s": collator.tokens / wall, "label_tokens_per_s": collator.label_tokens / wall,
+        "tokens_per_s": collator.tokens / wall, "tokens_per_s_counts": "non-pad input tokens",
+        "label_tokens_per_s": collator.label_tokens / wall,
         "samples_per_s": steps * per_step / wall, "steady_tokens_per_s": steady, "probe_steps": probe_steps,
         "projected_s_at_probe": budget.projected_s, "memory_probe": probe,
         "peak_mem_alloc_mb": torch.cuda.max_memory_allocated() / 2**20 if cuda else None,

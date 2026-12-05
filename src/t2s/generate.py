@@ -147,3 +147,92 @@ def vllm_generate(cfg: dict, passes: list[Pass], prompts: dict[str, list[list[in
                          "finish_reason": r.outputs[0].finish_reason} for r in res]
     return out, {"engine": "vllm", "engine_version": getattr(vllm, "__version__", "unknown"),
                  "engine_args": engine_args, "sampling": sampling, "wall_s": walls}
+
+
+# ---------- vLLM smoke before training (pre-run review) ----------
+
+SMOKE_ROWS = 4
+_ATTN = ("q_proj", "k_proj", "v_proj", "o_proj")
+
+
+def _shape(module: str, mc: dict) -> tuple[int, int]:
+    """(in_features, out_features) of one Qwen2 projection, from the model's config.json."""
+    h, inter = mc["hidden_size"], mc["intermediate_size"]
+    head = mc.get("head_dim") or h // mc["num_attention_heads"]
+    kv = mc.get("num_key_value_heads") or mc["num_attention_heads"]
+    return {"q_proj": (h, mc["num_attention_heads"] * head), "k_proj": (h, kv * head), "v_proj": (h, kv * head),
+            "o_proj": (mc["num_attention_heads"] * head, h), "gate_proj": (h, inter), "up_proj": (h, inter),
+            "down_proj": (inter, h)}[module]
+
+
+def write_zero_adapter(cfg: dict, out: Path, model_config: dict) -> Path:
+    """A PEFT LoRA adapter with the run's rank and target modules and every weight zero: it changes no output, but a
+    request with it runs vLLM's LoRA kernels. Written with numpy, so the vLLM venv needs no peft."""
+    import json
+
+    import numpy as np
+    from safetensors.numpy import save_file
+
+    lc = cfg["lora"]
+    r = int(lc["r"])
+    tensors = {}
+    for layer in range(model_config["num_hidden_layers"]):
+        for mod in lc["target_modules"]:
+            part = "self_attn" if mod in _ATTN else "mlp"
+            fan_in, fan_out = _shape(mod, model_config)
+            key = f"base_model.model.model.layers.{layer}.{part}.{mod}"
+            tensors[f"{key}.lora_A.weight"] = np.zeros((r, fan_in), dtype=np.float32)
+            tensors[f"{key}.lora_B.weight"] = np.zeros((fan_out, r), dtype=np.float32)
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    save_file(tensors, str(out / "adapter_model.safetensors"))
+    (out / "adapter_config.json").write_text(json.dumps({
+        "peft_type": "LORA", "task_type": "CAUSAL_LM", "r": r, "lora_alpha": lc["alpha"], "lora_dropout": 0.0,
+        "target_modules": list(lc["target_modules"]), "bias": "none", "fan_in_fan_out": False,
+        "base_model_name_or_path": cfg["model"]["name"], "modules_to_save": None, "use_rslora": False,
+        "use_dora": False, "inference_mode": True}, indent=2))
+    return out
+
+
+def _broken(text: str) -> str | None:
+    t = (text or "").strip()
+    if not t:
+        return "empty output"
+    if len(t) > 3 and len(set(t)) == 1:
+        return f"one character repeated ({t[:8]!r}): NaN logits?"
+    if t.count("\ufffd") > len(t) / 2:
+        return "mostly undecodable output"
+    return None
+
+
+def smoke_check(base: list[str], lora: list[str]) -> list[str]:
+    """Problems with the smoke outputs: none empty or degenerate; SQL in at least 3 of 4 base outputs; the zero
+    adapter leaves at least 3 of 4 outputs identical (one fp16 tie may differ)."""
+    problems = [f"{name} {i}: {why}" for name, texts in (("base", base), ("lora", lora))
+                for i, t in enumerate(texts) if (why := _broken(t))]
+    n = len(base)
+    if sum("SELECT" in t.upper() for t in base) < n - 1:
+        problems.append("fewer than 3 of 4 base outputs contain SELECT")
+    if sum(a == b for a, b in zip(base, lora, strict=True)) < n - 1:
+        problems.append("the zero adapter changed more than one output: LoRA kernels suspect")
+    return problems
+
+
+def vllm_smoke(cfg: dict, rows: list[dict], tok, out: Path, model_config: dict) -> dict:
+    """Start vLLM exactly as the eval does (LoRA on), generate for SMOKE_ROWS base prompts and the same prompts
+    through a zero adapter, and check the outputs."""
+    import json
+
+    out = Path(out)
+    adapter = write_zero_adapter(cfg, out / "zero_adapter", model_config)
+    prompts = build_prompts(rows[:SMOKE_ROWS], cfg, tok, "raw")
+    passes = [Pass("base"), Pass("smoke-lora", adapter=adapter)]
+    start = time.monotonic()
+    outs, meta = vllm_generate(cfg, passes, {"base": prompts, "smoke-lora": prompts}, tok.stop_ids)
+    base = [o["text"] for o in outs["base"]]
+    lora = [o["text"] for o in outs["smoke-lora"]]
+    report = {"n": len(prompts), "problems": smoke_check(base, lora), "base": base, "lora": lora,
+              "wall_s": time.monotonic() - start, "engine_version": meta["engine_version"],
+              "engine_args": meta["engine_args"]}
+    (out / "smoke.json").write_text(json.dumps(report, indent=2))
+    return report

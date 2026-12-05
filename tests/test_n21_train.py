@@ -103,6 +103,7 @@ def test_seeded_runs_are_identical_on_cpu_and_record_throughput(tmp_path, model_
     assert s["steps"] == 3 and s["run_id"] == a.run_id and s["adapter_sha256"] == sha[0]
     assert s["wall_s"] > 0 and s["tokens_per_s"] > 0 and s["label_tokens_per_s"] > 0 and s["samples_per_s"] > 0
     assert s["train_tokens"] > s["label_tokens"] > 0
+    assert s["tokens_per_s_counts"] == "non-pad input tokens"
     assert s["steady_tokens_per_s"] is not None and s["steady_tokens_per_s"] > 0
     assert s["gpu_name"] == "cpu" and s["peak_mem_alloc_mb"] is None, "no GPU: no memory number, never a guess"
     assert s["fp16"] is False and s["attn_implementation"] == "sdpa" and s["gradient_checkpointing"] is True

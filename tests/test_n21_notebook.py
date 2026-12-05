@@ -4,6 +4,8 @@ import re
 import shlex
 from pathlib import Path
 
+import pytest
+
 from t2s import cli
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +42,9 @@ def test_notebook_pins_the_tag_installs_per_d3_and_uses_one_gpu():
     assert "session.json" in code and "pip-freeze.txt" in code and "pip-freeze-vllm.txt" in code
     assert "n21_results.zip" in code and "-m t2s bundle" in code
     assert "transformers" in code and "4.56" in code, "the dtype= floor is checked before any GPU time"
+    assert "assert torch.cuda.is_available()" in code, "no silent CPU run"
+    assert 'ENGINE = "hf"' not in code and "--engine hf" not in code, "no HF fallback: it cannot fit the eval budget"
+    assert "--engine vllm" in code
 
 
 def test_notebook_fixes_a_time_budget_for_every_step():
@@ -47,7 +52,8 @@ def test_notebook_fixes_a_time_budget_for_every_step():
     m = re.search(r"^BUDGET_MIN = (\{.*?\})", code, re.MULTILINE | re.DOTALL)
     assert m, "BUDGET_MIN dict"
     budget = eval(m.group(1))  # a literal dict in our own notebook
-    assert set(budget) == {"setup", "prep", "train-run-a", "train-run-b", "generate", "score", "package"}
+    assert set(budget) == {"setup", "vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score",
+                           "package"}
     assert sum(budget.values()) <= 6 * 60, "well inside Kaggle's 12 h session"
     assert budget["train-run-a"] * 60 > 5400, "the step timeout sits above the in-run 90 min guard"
     for step in budget:
@@ -62,3 +68,69 @@ def test_every_t2s_command_in_the_notebook_parses():
         parser.parse_args(shlex.split(filled))
     subs = {shlex.split(c)[0] for c in commands}
     assert {"prep", "train", "generate", "score", "bundle"} <= subs, subs
+
+
+def _cell_index(needle: str) -> int:
+    return next(i for i, (src, kind) in enumerate(_cells()) if kind == "code" and needle in src)
+
+
+def test_vllm_smoke_runs_before_any_measured_step_and_measured_steps_cannot_stop_packaging():
+    order = [_cell_index('run("setup"'), _cell_index('run("vllm-smoke"'), _cell_index('measured("prep"'),
+             _cell_index('measured("train-run-a"'), _cell_index('measured("train-run-b"'),
+             _cell_index('measured("generate"'), _cell_index('measured("score"'), _cell_index('"failed_step"'),
+             _cell_index('run("package"')]
+    assert order == sorted(order) and len(set(order)) == len(order)
+    code = _code()
+    for step in ("prep", "train-run-a", "train-run-b", "generate", "score"):
+        assert f'measured("{step}"' in code and f'run("{step}"' not in code, step
+    package = _cells()[_cell_index('run("package"')][0]
+    assert package.index("-m t2s bundle") < package.index("if FAILED:"), "the zip is written before the failure is raised"
+    session = _cells()[_cell_index('"failed_step"')][0]
+    assert '"error_tail"' in session and "if FAILED" not in session.split("session = {")[0]
+
+
+def _helpers(tmp_path):
+    """The notebook's own run() and measured(), loaded as a module from its first code cell."""
+    import importlib.util
+
+    src = next(src for src, kind in _cells() if kind == "code" and "def measured(" in src)
+    path = tmp_path / "nb_helpers.py"
+    path.write_text(src)
+    spec = importlib.util.spec_from_file_location("nb_helpers", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.REPO = str(tmp_path)
+    return mod
+
+
+def test_a_step_over_budget_is_killed_with_its_whole_process_group(tmp_path):
+    """vLLM's EngineCore is a grandchild: killing only the shell would orphan it with the GPU and the pipe."""
+    import os
+    import time
+
+    ns = _helpers(tmp_path)
+    ns.BUDGET_MIN["setup"] = 1 / 60  # the floor is 1 s
+    start = time.time()
+    with pytest.raises(RuntimeError, match="setup failed"):
+        ns.run("setup", "sleep 30 & echo $! > child.pid; wait", cwd=str(tmp_path))
+    assert time.time() - start < 15
+    pid = int((tmp_path / "child.pid").read_text())
+    deadline = time.time() + 5  # a killed orphan stays a zombie until init reaps it; poll, do not sleep once
+    alive = True
+    while alive and time.time() < deadline:
+        try:
+            os.kill(pid, 0)
+            time.sleep(0.05)
+        except ProcessLookupError:
+            alive = False
+    assert not alive, "the grandchild outlived its step (the sleep would have run 30 s)"
+
+
+def test_a_failed_measured_step_is_recorded_and_later_ones_are_skipped(tmp_path):
+    ns = _helpers(tmp_path)
+    assert ns.measured("prep", "echo ok", cwd=str(tmp_path)) is True and ns.FAILED is None
+    assert ns.measured("train-run-a", "echo boom; exit 3", cwd=str(tmp_path)) is False
+    failed = ns.FAILED
+    assert failed["step"] == "train-run-a" and "exit 3" in failed["error"] and "boom" in failed["tail"]
+    assert ns.measured("train-run-b", "touch ran", cwd=str(tmp_path)) is False
+    assert not (tmp_path / "ran").exists() and ns.FAILED["step"] == "train-run-a"

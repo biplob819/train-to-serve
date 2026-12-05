@@ -28,15 +28,16 @@ Does not deliver: the 2-GPU run (N3.1), QLoRA (N4.1), serving or the ibench pin 
 | Step | Budget | Expected |
 | --- | --- | --- |
 | Clone, install t2s, vLLM venv | 20 min | 8-12 min |
+| vLLM smoke (4 base prompts, 1 zero-adapter LoRA request) | 10 min | 2-3 min |
 | Prep (download, pin eval ids, hash check) | 15 min | 3-5 min |
 | Train run-a (1,000 steps) | 100 min (in-run guard at 90) | 45-70 min |
 | Train run-b (same seed) | 100 min (in-run guard at 90) | 45-70 min |
 | Generate 4 passes x 3,579 rows (vLLM) | 45 min | 10-20 min |
 | Score, promotion, gold timing | 20 min | 3-8 min |
 | Session record and zips | 5 min | 1 min |
-| **Total** | **5.1 h cap** | **about 2.5-3.2 GPU hours** |
+| **Total** | **5.3 h cap** | **about 2.5-3.2 GPU hours** |
 
-Throughput estimate behind the training rows: about 151 non-pad tokens per example, so 2.4M tokens per run; at 800-1,200 tokens/s on a T4 with gradient checkpointing that is 35-50 min, plus padding. The in-run guard turns a bad estimate into a 5-minute abort rather than a lost session. If vLLM fails to install, the notebook falls back to HF generate (estimate 1-1.5 h per pass, so about 5 h for four; it then fits the 12 h session but not the step budget, and the pre-run review should decide).
+Throughput estimate behind the training rows: about 151 non-pad tokens per example, so 2.4M tokens per run; at 800-1,200 tokens/s on a T4 with gradient checkpointing that is 35-50 min, plus padding. The in-run guard turns a bad estimate into a 5-minute abort rather than a lost session. If vLLM fails to install or its smoke fails, the notebook stops before any training (pre-run review): HF generate would take about 5 h for four passes, far over the 45-minute step. A failed measured step still produces session.json (with `failed_step`) and the results zip.
 
 The seeded rerun (run-b) runs in the same session on the same GPU, sequentially, so the throughput numbers are not affected by a second job.
 

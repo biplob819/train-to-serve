@@ -119,6 +119,7 @@ def cmd_generate(a: argparse.Namespace) -> int:
             import torch
 
             batch = int(cfg["eval"].get("batch_size", 16))
+            train.require_device(cfg)
             on_gpu = torch.cuda.is_available() and cfg["train"].get("device", "auto") != "cpu"
             outs, meta = {}, {"engine": "hf", "engine_version": train._versions()["transformers"], "wall_s": {}}
             for p in passes:
@@ -166,6 +167,21 @@ def cmd_score(a: argparse.Namespace) -> int:
     print(json.dumps({"scores": summary["scores"], "promotion": summary["promotion"],
                       "repeatability": summary["repeatability"], "check_results": problems}, indent=2))
     return 1 if problems else 0
+
+
+def cmd_vllm_smoke(a: argparse.Namespace) -> int:
+    """Before any training: start vLLM exactly as the eval will (LoRA on), run 4 base prompts and one zero-adapter
+    LoRA request, and check the outputs (pre-run review, N2.1)."""
+    from transformers import AutoConfig
+
+    cfg = train.load_config(Path(a.config))
+    m = cfg["model"]
+    tok = train.HFTokenizer(m["name"], m.get("revision"))
+    model_config = AutoConfig.from_pretrained(m["name"], revision=m.get("revision")).to_dict()
+    rows = data.load_local(Path(a.source))["test"]
+    report = generate.vllm_smoke(cfg, rows, tok, Path(a.out), model_config)
+    print(json.dumps(report, indent=2))
+    return 1 if report["problems"] else 0
 
 
 def cmd_bundle(a: argparse.Namespace) -> int:
@@ -234,6 +250,11 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--results", required=True)
     sc.add_argument("--registry", required=True)
     sc.set_defaults(fn=cmd_score)
+    vs = sub.add_parser("vllm-smoke", help="start vLLM as the eval does; 4 base prompts and a zero-adapter LoRA")
+    vs.add_argument("--config", required=True)
+    vs.add_argument("--source", default=str(ROOT / "tests" / "fixtures" / "gretel_sample"))
+    vs.add_argument("--out", required=True, help="the zero adapter and smoke.json go here (outside results)")
+    vs.set_defaults(fn=cmd_vllm_smoke)
     bu = sub.add_parser("bundle", help="zip a results folder (refuses weight files)")
     bu.add_argument("--results", required=True)
     bu.add_argument("--out", required=True)
