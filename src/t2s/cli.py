@@ -1,4 +1,4 @@
-"""`python -m t2s <command>`: prep, train, generate, score, bundle, gold-timing, smoke. The Makefile and the Kaggle
+"""`python -m t2s <command>`: prep, train, generate, score, bundle, land, gold-timing, smoke. The Makefile and the Kaggle
 notebook wrap these; every GPU step runs as its own process so its GPU memory is released when it ends."""
 
 from __future__ import annotations
@@ -190,6 +190,17 @@ def cmd_bundle(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_land(a: argparse.Namespace) -> int:
+    from t2s import land
+
+    out = land.land(Path(a.zip), Path(a.repo), tag=a.tag, smoke_path=Path(a.smoke) if a.smoke else None,
+                    require_smoke=a.require_smoke)
+    print(land.format_outcome(out))
+    if not out.landed:
+        return 1
+    return 2 if out.status == "partial" else 0
+
+
 def cmd_gold_timing(a: argparse.Namespace) -> int:
     rows = data.read_prepared(Path(a.data)).splits["eval"]
     report = evaluate.gold_report(rows, evaluate.gold_outcomes(rows))
@@ -259,6 +270,13 @@ def build_parser() -> argparse.ArgumentParser:
     bu.add_argument("--results", required=True)
     bu.add_argument("--out", required=True)
     bu.set_defaults(fn=cmd_bundle)
+    la = sub.add_parser("land", help="validate the Kaggle results zip (untrusted) and land it in results/n21")
+    la.add_argument("zip", help="n21_results.zip downloaded from the Kaggle Output panel")
+    la.add_argument("--repo", default=str(ROOT), help="the train-to-serve checkout (default: this one)")
+    la.add_argument("--tag", default="t2s-n21-v1", help="the tag the notebook ran (its commit and prereg are the truth)")
+    la.add_argument("--smoke", help="smoke.json from /kaggle/working/n21/smoke/ (not inside the results zip)")
+    la.add_argument("--require-smoke", action="store_true", help="refuse unless smoke results are supplied or in the zip")
+    la.set_defaults(fn=cmd_land)
     gt = sub.add_parser("gold-timing", help="gold exclusions and timing on this machine")
     gt.add_argument("--data", default="data/processed")
     gt.add_argument("--out")

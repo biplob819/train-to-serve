@@ -31,4 +31,4 @@
 - Measured-run guard (prereg filled, committed data hash) on train, generate and score.
 - Kaggle notebook notebooks/kaggle/n21_lora_1gpu.ipynb, pinned to tag `t2s-n21-v1`, with a time budget per step.
 - `check_results` recomputes every committed number from the per-row flags; TS-02's contract proof skips until the measured run is committed. D-9.
-
+- 2026-12-07: `t2s land` (D-10): the owner's Kaggle results zip is treated as untrusted (path, symlink, size, layout and weight checks, hand extraction into a fresh temp folder), validated against the contract and provenance (tag commit, prereg, hashes, T4, driver, smoke, 1 Hz GPU samples), landed in results/n21 never over an existing run (a failed run lands labelled partial), with the compute-log row drafted and the next commands printed; `make land ZIP=...`.

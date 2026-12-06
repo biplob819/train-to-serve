@@ -125,6 +125,21 @@
 **Why it loses:** every pass, base included, goes through the same engine, so the comparison is like for like; N5.1 serves these adapters with vLLM, so the eval matches how they are served.
 **Reopen if:** vLLM does not run on the T4 (the smoke or setup fails; then the eval engine is decided again before another session), or the base model scores near zero under the raw template while base-chat does not (then the owner decides what the promotion rule compares).
 
+## D-10: `t2s land`: how the owner's Kaggle zip comes into the repo (N2.1)
+
+**Date:** 2026-12-07 · **Decided by:** builder (N2.1), engineering call; the manager asked for the tool, the layout and the checks below are the builder's
+
+**Context:** The owner downloads `n21_results.zip` from Kaggle and hands it back. The zip is outside input and could carry weights, paths that escape a folder, or numbers that do not follow from their own per-row flags. Results are published pass or fail (prereg).
+**Decision:**
+- `uv run python -m t2s land <zip> [--smoke smoke.json]` (or `make land ZIP=... [SMOKE=...]`). The zip is inspected before anything is written: no absolute, `..`, `.`, empty or backslash path parts, no symlinks or special files, no encrypted entries, no duplicate names (ignoring case), size caps (256 MiB zip, 512 MiB in all, 128 MiB a file, 400 entries), one top-level folder `n21/` (what `t2s bundle` writes), only the files a run produces, no weights (every suffix in `guards.WEIGHT_SUFFIXES`). It is extracted by hand into a fresh temp folder, never `extractall`, nothing executable, and read only as JSON, text and a read-only SQLite file; nothing in it is imported or run. Every structural problem is printed, not the first.
+- It then checks the contract: `baseline.check_results`, every field `tests/test_n21_baseline_run.py` reads, and provenance from the repo at the tag: session commit and summary and registry git sha equal the tag's commit, the prereg at the tag equals the prereg in the working tree, model revision, data hash, config hash, 3,579 rows, T4 and driver, adapter hashes (the same in train summary, registry and eval meta), `failed_step` None, the 1 Hz GPU samples. The notebook writes no `run.json` and no prereg hash; the tag's commit pins the prereg, so the tool compares the prereg at the tag with the one now.
+- The vLLM smoke report is written by the notebook to `/kaggle/working/n21/smoke/`, outside the results zip. The tool re-checks it from its outputs when it is passed with `--smoke` or found as `smoke.json` in the zip, and lands it as `results/n21/smoke.json`. Without it, the run lands with a loud warning (the notebook stops before training if its smoke fails, so a completed run implies a pass); `--require-smoke` makes it a refusal.
+- On PASS the files are copied to `results/n21` through a staging folder and an atomic rename, never over an existing folder with content. A run with `failed_step` set lands labelled `partial` (a `LANDING.json` with the status, the zip's sha256 and the provenance), because results are published pass or fail; a full-claim zip with problems is refused.
+- The tool drafts the `docs/compute-log.md` row ($0) and prints the next commands in order: the contract test (the `tests` command exactly as `harness/gates.tsv` writes it), `python3 harness/node_converge.py N2.1`, then `git add` and `git commit`. It makes no commit, leaves catalog status to the verifier and sends nothing upstream.
+**Strongest argument against:** A strict allow-list may refuse a harmless extra file the notebook starts writing later.
+**Why it loses:** the refusal names the file, and widening the list is a one-line change with a test; a lenient list would let anything ride in on a public repo.
+**Reopen if:** the notebook's output layout changes (then the layout list and `test_every_session_field_the_landing_check_reads_is_written_by_the_notebook` change in the same commit).
+
 ## Owner-written decisions
 
 The owner writes these entries himself, in his own words, once the evidence exists. Build sessions leave them alone and never draft them.

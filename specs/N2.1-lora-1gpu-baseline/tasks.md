@@ -8,3 +8,4 @@
 6. Mutation checks (L-10: no bytecode, caches cleared) on the CPU-testable proofs.
 7. Decisions (D-9), changelog `[N2.1]`, RUN-STATE, TS-02 proof cell (row stays `building`).
 8. `node_converge.py N2.1`; commit locally. Then the pre-run review (L-9), the tag, the owner's Run All, results committed, verifier.
+9. Results-landing tool `t2s land` (D-10) for the owner's Kaggle zip: tests first with made-up fixture zips, mutation checks, `make land`. Never commits, never changes catalog status, never pushes.
