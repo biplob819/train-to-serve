@@ -15,7 +15,7 @@ Delivers (capability TS-02):
   - Scoring with the N1.1 scorer (exec accuracy, valid-SQL rate, by `sql_task_type`), gold outcomes computed once and shared by every pass; the promotion rule (base vs run-a) with the seeded paired bootstrap; repeatability (run-a vs run-b within 1 point); quality rows with bootstrap CIs in the registry and in ibench's QUALITY columns.
 - **N1.1 open items closed:**
   - A gold query that fails or times out at eval time is a recorded exclusion (`gold.json`: id and reason), the same rows for every pass, never a crash.
-  - Gold timing distribution (p50/p90/p99/max, counts over 1 s and over the 2 s limit) recorded in `gold.json` on the machine that scores (the Kaggle CPU), and once on the laptop now.
+  - Gold timing distribution (mean, p50/p90/p99/max and the count over 1 s: `timing_ms` and `over_1s`) recorded in `gold.json` on the machine that scores (the Kaggle CPU), and once on the laptop now (results/data/gold_timing_laptop.json). Gold rows over the 2 s limit are the `timeout` entries of `excluded`; `over_half_limit` is the count over half the limit, which equals `over_1s` while the limit is 2 s.
   - End state now compares foreign keys (`pragma_foreign_key_list`) and CHECK constraints (extracted from the table SQL, normalised). No held-out gold row declares either today, but 15 training rows do, so a tuned model can emit them.
 - **Measured-run guard:** a non-simulated config refuses to train, generate or score unless docs/prereg.md has no unfilled slot and the prepared data hash and eval count equal the committed manifest (results/data/gretel_manifest.json). On Kaggle, prep pins the eval rows to the committed manifest's ids (`--eval-ids-from`), so a different SQLite version cannot change the held-out set; gold rows that then fail on Kaggle's SQLite become recorded exclusions.
 - **Results bundle** (`t2s bundle`): zips results/n21 and refuses if any weight file is inside.
@@ -23,6 +23,16 @@ Delivers (capability TS-02):
 - **Contract proof:** tests/test_n21_baseline_run.py skips until a non-simulated results/n21 is committed, then checks it with `t2s.baseline.check_results` (recomputes scores, promotion and repeatability from the committed per-row flags) plus the real-run facts (T4, D-2 model, 3,579 rows, data hash, compute-log names the run ids).
 
 Does not deliver: the 2-GPU run (N3.1), QLoRA (N4.1), serving or the ibench pin and pandera validation (N5.1, D-5), per-checkpoint quality curves (later, the checkpoints are kept), the EvalKit wrapper (the scorer keeps its own version string, now `t2s-eval-2`).
+
+## Per-row metrics: timeouts, errors and retries (L-15)
+Every per-row metric says what it does when a row's SQL times out, errors, comes back empty or cut off, or is attempted again. Pinned by `tests/test_n21_claims.py` and `tests/test_n21_scoring.py`.
+- **`correct` and `valid` (the exec accuracy and valid-SQL rate)** are 0 or 1 per row, over the rows that are not excluded.
+  - A **gold** SQL that fails or hits the sandbox limits at eval time is an **excluded** row, with its reason (`timeout` or `error`). It is excluded for every pass alike, counted in `n_excluded`, and left out of both rates and of the promotion rule.
+  - A **prediction** that times out in the sandbox (2 s wall clock or the step budget), errors, or is empty is **not excluded**: `correct` is 0. `valid` is 0 when it does not compile against the row's schema (an error or an empty output), and 1 when it compiles but times out when run, because validity compiles and never runs.
+  - A prediction that was **cut off** at `max_new_tokens` (`finish_reason: length` in generations.jsonl) goes through the same extraction and scoring as any other output, as written. It is never excluded and never retried; `finish_reason` and `n_tokens` are kept per row so the cut-off rows can be counted.
+- **Retries:** none. Every pass generates each row once. `run-b` is a separate seeded rerun, scored on its own and compared with `run-a` only by the repeatability check (a per-row `identical_predictions` share plus the 1-point accuracy difference); its rows are never merged or averaged into `run-a`. A training run that is started again is a new run id in the append-only registry, never a resume of an old one.
+- **`loss` per step** is logged only when finite; a non-finite loss aborts the run (no summary is written). **`tokens_per_s`, `samples_per_s` and the steady-state rate** describe a finished run; a run stopped by the time-budget guard raises and writes no summary. **GPU samples** keep a failed or `[N/A]` reading as null and skip a failed poll, so a gap never becomes a made-up number.
+- **Row exclusions never differ between passes:** the exclusion rows must equal base's in every pass (`check_results`).
 
 ## Kaggle budget (one session, GPU T4 x2, one GPU used)
 | Step | Budget | Expected |

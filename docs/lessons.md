@@ -109,3 +109,36 @@ It also found:
 - Tests that call a guarded entry point stub out model and tokenizer loading (`tests/test_n21_guards.py`), so a broken guard fails in seconds with no network. Mutation runs also set `HF_HUB_OFFLINE=1`.
 - Mutation tools live in a per-node scratch subfolder (`scratchpad/ts-n21/`), never the scratchpad root. They take a lock file (`tmp/mutation.lock`), restore the file on SIGTERM, and kill the whole process group at a 300 s timeout.
 - Before every commit after a mutation run, check that each mutation's original text is present and its mutated text absent.
+
+## L-12: A decision promised an output that was never published (carried over from gpu-cluster-scheduler L-13)
+
+**What happened:** In gpu-cluster-scheduler, a decision and the N3.1 spec said a down-time split was published. It was not in any run summary, set summary, verdict file or README line until the N3.1 verifier found the gap.
+**Why:** The promise was written while the model was designed. Tests checked the outputs that the code produced, not the claims made in the prose, so nothing linked the two.
+**Control:**
+- Every "is published", "shows" or "is reported" claim in a decision or spec gets a test that finds it in the outputs: the field in the committed results and, where the claim says so, the line in the README.
+- When such a claim is reworded, the test changes in the same commit.
+- Applied here: the claims in the N2.1 spec and D-9 are listed in `specs/N2.1-lora-1gpu-baseline/RUN-STATE.md` (audit of 2026-12-07) with the test or gap behind each one.
+
+## L-13: A mutation count was claimed for a guard that had an untested key (carried over from gpu-cluster-scheduler L-14)
+
+**What happened:** gpu-cluster-scheduler's N3.1 RUN-STATE said "64 of 64 mutations caught". Dropping only `inqueue` from a four-key refusal set (`running`, `pending`, `inqueue`, `unknown`) survived the full suite. The listed mutation had dropped three keys at once, and the `running` case caught it.
+**Why:** The mutations were written per guard, not per key. A mutation that removes several keys is caught by any one of them, so it hides the keys that have no test.
+**Control:**
+- A mutation count is claimed only after a single-key mutation for every key in every refusal set (every tuple or set a guard loops over), and the count can be reproduced by re-running the listed mutations.
+- Parametrised refusal tests list one case per key.
+
+## L-14: A reviewer's numbers went into the repo without being reproduced (carried over from gpu-cluster-scheduler L-15)
+
+**What happened:** In gpu-cluster-scheduler, the first N3.1 review said the strict bind rule changes no committed number. It moves one job. The same review's placement counts could not be reproduced and were quoted in the README. The re-review's explanation of the long admission waits did not hold either.
+**Why:** Numbers from a reviewer were treated as checked because a reviewer wrote them.
+**Control:**
+- A reviewer's number, count or explanation goes into the repo only after the builder reproduces it from the committed results with a test.
+- A number that cannot be reproduced is left out, and the report says so.
+
+## L-15: A per-example metric was cut off for examples that ran more than once (carried over from gpu-cluster-scheduler L-16)
+
+**What happened:** In gpu-cluster-scheduler, a per-job metric defined for one attempt per pod stopped counting at the first full placement once re-run jobs existed, and a test pinned the gap as intended. The median moved from 0.35 to 0.81 GPU-h when it was corrected.
+**Why:** The formula assumed one attempt. The extension kept its cut-off and wrote a test that pinned the gap.
+**Control:**
+- Every per-example (here: per-row, per-run) metric states, in the spec, what it does when the example timed out, errored or was retried.
+- A test with such a case checks each per-example metric.

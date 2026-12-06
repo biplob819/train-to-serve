@@ -2,6 +2,7 @@
 import json
 import re
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -115,14 +116,17 @@ def test_a_step_over_budget_is_killed_with_its_whole_process_group(tmp_path):
         ns.run("setup", "sleep 30 & echo $! > child.pid; wait", cwd=str(tmp_path))
     assert time.time() - start < 15
     pid = int((tmp_path / "child.pid").read_text())
-    deadline = time.time() + 5  # a killed orphan stays a zombie until init reaps it; poll, do not sleep once
+    deadline = time.time() + 10  # a killed orphan is a zombie until init reaps it (slowly, on a busy machine)
     alive = True
     while alive and time.time() < deadline:
         try:
             os.kill(pid, 0)
-            time.sleep(0.05)
         except ProcessLookupError:
             alive = False
+            break
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False).stdout
+        alive = not state.strip().startswith("Z") and state.strip() != ""  # a zombie is dead, only not yet reaped
+        time.sleep(0.05)
     assert not alive, "the grandchild outlived its step (the sleep would have run 30 s)"
 
 
