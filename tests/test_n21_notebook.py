@@ -56,7 +56,7 @@ def test_notebook_fixes_a_time_budget_for_every_step():
     assert set(budget) == {"setup", "vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score",
                            "package"}
     assert sum(budget.values()) <= 8 * 60, "about 8 h, well inside Kaggle's 12 h session"
-    assert budget["train-run-a"] * 60 - 5400 >= 50 * 60, "the step timeout sits 50 min above the in-run 90 min guard"
+    assert budget["train-run-a"] * 60 - 7200 >= 40 * 60, "the step timeout sits 40 min above the in-run 120 min guard"
     for step in budget:
         assert f'"{step}"' in code.split("BUDGET_MIN", 1)[1].split("\n", 2)[2], f"step {step} is never run"
 

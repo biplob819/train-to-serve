@@ -319,7 +319,7 @@ def _session_problems(s, expect: Expect, mode: str) -> list[str]:
 def _session_common(s: dict, mode: str) -> list[str]:
     p: list[str] = []
     hours = s.get("session_hours")
-    if not (_num(hours, positive=True) and hours <= 48):
+    if not (_num(hours) and 0 <= hours <= 48):  # a setup that fails in seconds rounds to 0.0
         p.append(f"session_hours {hours!r} is not a duration in hours")
     if not (isinstance(s.get("finished_at"), str) and FINISHED.fullmatch(s["finished_at"])):
         p.append(f"session finished_at {s.get('finished_at')!r} is not a UTC timestamp")
@@ -355,7 +355,8 @@ def _train_summary_problems(label: str, ts, expect: Expect, summary: dict | None
     if not (isinstance(ts.get("adapter_sha256"), str) and HEX64.fullmatch(ts["adapter_sha256"])):
         p.append(f"{w} adapter_sha256 is not a sha256")
     for key in ("peak_mem_alloc_mb", "peak_mem_reserved_mb", "wall_s", "tokens_per_s", "label_tokens_per_s",
-                "samples_per_s", "steady_tokens_per_s", "adapter_size_mb"):
+                "samples_per_s", "steady_tokens_per_s", "adapter_size_mb", "projected_s_at_probe",
+                "projected_s_at_recheck"):
         if not _num(ts.get(key), positive=True):
             p.append(f"{w} {key} is {ts.get(key)!r}, expected a positive number")
     if ts.get("tokens_per_s_counts") != "non-pad input tokens":

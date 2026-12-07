@@ -177,10 +177,12 @@ RANDOM_B_STD = 0.02  # small next to the base weights, but enough to move greedy
 
 def _write_adapter(cfg: dict, out: Path, model_config: dict, make) -> Path:
     """A PEFT LoRA adapter with the run's rank and target modules; make(kind, shape, fan_in) gives each weight.
-    Written with numpy, so the vLLM venv needs no peft."""
-    import json
-
+    The weights are written with numpy; adapter_config.json is written by peft's own LoraConfig.save_pretrained,
+    from the training config's LoRA settings, so vLLM loads in the smoke the same config format it loads after
+    training (the notebook installs the kernel's peft version into the vLLM venv)."""
     from safetensors.numpy import save_file
+
+    from t2s.train import lora_config
 
     lc = cfg["lora"]
     r = int(lc["r"])
@@ -195,11 +197,10 @@ def _write_adapter(cfg: dict, out: Path, model_config: dict, make) -> Path:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     save_file(tensors, str(out / "adapter_model.safetensors"))
-    (out / "adapter_config.json").write_text(json.dumps({
-        "peft_type": "LORA", "task_type": "CAUSAL_LM", "r": r, "lora_alpha": lc["alpha"], "lora_dropout": 0.0,
-        "target_modules": list(lc["target_modules"]), "bias": "none", "fan_in_fan_out": False,
-        "base_model_name_or_path": cfg["model"]["name"], "modules_to_save": None, "use_rslora": False,
-        "use_dora": False, "inference_mode": True}, indent=2))
+    conf = lora_config(cfg)
+    conf.base_model_name_or_path = cfg["model"]["name"]  # as get_peft_model records it (no revision: training passes none)
+    conf.inference_mode = True  # what PeftModel.save_pretrained records for a trained adapter
+    conf.save_pretrained(str(out))
     return out
 
 

@@ -30,7 +30,7 @@ def test_real_config_is_the_owner_model_in_fp16_with_sdpa_on_one_t4():
     t = cfg["train"]
     assert t["fp16"] is True and t["gradient_checkpointing"] is True and t["seed"] == 0
     assert t["max_steps"] * t["micro_batch"] * t["grad_accum"] == 16_000
-    assert t["seq_len"] == 512 and t["time_budget_s"] == 5400
+    assert t["seq_len"] == 512 and t["time_budget_s"] == 7200
     assert cfg["prompt_template"] == yaml.safe_load((REAL_CONFIG.parent.parent / "task.yaml").read_text())[
         "prompt_template"], "the fixed template from configs/task.yaml"
 

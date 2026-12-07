@@ -28,7 +28,7 @@ def test_zero_adapter_has_the_model_shapes_and_leaves_outputs_unchanged(tmp_path
     out = generate.write_zero_adapter(cfg, tmp_path / "zero", mc)
     conf = json.loads((out / "adapter_config.json").read_text())
     assert conf["peft_type"] == "LORA" and conf["r"] == cfg["lora"]["r"]
-    assert conf["target_modules"] == cfg["lora"]["target_modules"]
+    assert sorted(conf["target_modules"]) == sorted(cfg["lora"]["target_modules"]), "peft stores them as a set"
     tensors = load_file(str(out / "adapter_model.safetensors"))
     assert len(tensors) == 2 * len(cfg["lora"]["target_modules"]) * mc["num_hidden_layers"]
     assert all(float(t.abs().sum()) == 0.0 for t in tensors.values())

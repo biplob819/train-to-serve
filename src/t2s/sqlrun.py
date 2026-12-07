@@ -299,7 +299,9 @@ def state(con: Sandbox) -> dict:
       ON DELETE, MATCH), their CHECK constraints (normalised expressions, N2.1), and their rows (sorted, floats
       rounded to 6 places as in result rows);
     - views: column names and rows (floats rounded the same way); explicit indexes and triggers: their SQL, normalised.
-    Views are compared by what they return, not by their wording.
+    Views are compared by what they return, not by their wording. An object that cannot be read because of an
+    error (a view over a dropped table) is "unreadable"; the deadline or a cap hit while reading it raises SqlError
+    with kind `timeout` or `limit` instead, so the run is classified like any other stopped run.
     """
     con.trusted = True
     try:
@@ -307,12 +309,15 @@ def state(con: Sandbox) -> dict:
             objects = sorted((t, n.lower(), (tbl or "").lower(), sql) for t, n, tbl, sql in con.execute(
                 "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))
         except sqlite3.Error as exc:
-            raise SqlError(f"cannot read the schema: {exc}") from exc
+            raise SqlError(f"cannot read the schema: {exc}", classify(con, exc)) from exc
         out: dict[str, object] = {"objects": [o[:3] for o in objects]}
         for t, n, _, sql in objects:
             try:
                 out[f"{t}:{n}"] = _describe(con, t, n, sql)
-            except (sqlite3.Error, SqlError):
+            except (sqlite3.Error, SqlError) as exc:
+                kind = classify(con, exc)
+                if kind != "error":  # the deadline or a cap hit while reading the end state: that run was stopped
+                    raise SqlError(f"reading the end state of {t} {n} hit a {kind}: {exc}", kind) from exc
                 out[f"{t}:{n}"] = "unreadable"  # e.g. a view over a table that no longer exists
         return out
     finally:

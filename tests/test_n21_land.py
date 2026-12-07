@@ -281,9 +281,11 @@ def _setup_failed_zip(results: Path, tmp: Path, **session_over) -> Path:
     return zip_tree(work, tmp / "setup.zip")
 
 
-def test_a_setup_failure_lands_partial_with_provenance_only(built, fresh_repo, tmp_path):
+@pytest.mark.parametrize("hours", [2.5, 0.0])
+def test_a_setup_failure_lands_partial_with_provenance_only(built, fresh_repo, tmp_path, hours):
+    """A setup that fails in seconds rounds session_hours to 0.0; it must still land."""
     results, expect, *_ = built
-    out = land_into(_setup_failed_zip(results, tmp_path), fresh_repo, expect)
+    out = land_into(_setup_failed_zip(results, tmp_path, session_hours=hours), fresh_repo, expect)
     assert out.status == "partial" and out.problems == [] and out.landed, out.problems
     assert json.loads((fresh_repo / "results/n21/LANDING.json").read_text())["failed_step"] == "setup"
     assert "no GPU recorded" in out.log_row and "setup" in out.log_row
@@ -660,6 +662,9 @@ MUTATIONS = {
     "session-prereg": (_session(prereg_sha256="0" * 64), "session prereg_sha256"),
     "session-prereg-missing": (_session(prereg_sha256=KeyError), "session prereg_sha256"),
     "summary-prereg": (_summary(prereg_sha256="0" * 64), "summary prereg_sha256"),
+    "ts-projected-probe": (_ts(projected_s_at_probe=None), "projected_s_at_probe"),
+    "ts-projected-recheck": (_ts(projected_s_at_recheck=0), "projected_s_at_recheck"),
+    "hours-negative": (_session(session_hours=-0.5), "session_hours"),
     "smoke-missing": (_unlink("smoke.json"), "missing smoke.json"),
     "smoke-bad": (lambda w: (w / "smoke.json").write_text(json.dumps({**SMOKE, "random": SMOKE["base"]})),
                   "random adapter"),
@@ -672,7 +677,6 @@ MUTATIONS = {
     "gpu-not-str": (_session(gpus=[123]), "missing or not a list"),
     "gpu-no-name": (_bad_gpu(", 535.129.03, 15360 MiB"), "no name and driver"),
     "driver-cuda": (_session(driver_cuda="12.2"), "driver_cuda"),
-    "hours-zero": (_session(session_hours=0), "session_hours"),
     "hours-huge": (_session(session_hours=100), "session_hours"),
     "hours-missing": (_session(session_hours=KeyError), "session_hours"),
     "finished-at": (_session(finished_at="yesterday"), "finished_at"),
@@ -908,6 +912,8 @@ def test_the_tag_not_head_and_the_prereg_at_the_tag_not_the_committed_one_are_wh
     after = land.expectations(other, TAG)
     assert after.tag_commit == before.tag_commit != _git(other, "rev-parse", "HEAD")
     assert after.prereg_sha256 == before.prereg_sha256 != after.prereg_now_sha256, "the tag's prereg, not HEAD's"
+    head = _git(other, "rev-parse", "HEAD")
+    assert after.prereg_commit == before.prereg_commit == before.tag_commit != head, "the prereg's last commit at the tag"
 
 
 def test_a_missing_tag_or_a_prereg_edited_after_the_tag_is_caught(repo, tmp_path):

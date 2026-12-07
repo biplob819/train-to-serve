@@ -59,12 +59,12 @@ def _helpers(tmp_path):
 # ---------- finding 1: training budget, projection from step 5 to 25, re-check at 200 ----------
 
 
-def test_each_training_step_has_140_minutes_and_50_over_the_in_run_guard():
+def test_each_training_step_has_160_minutes_and_40_over_the_in_run_guard():
     b = _budget()
     guard_min = REAL_CFG["train"]["time_budget_s"] / 60
-    assert guard_min == 90
+    assert guard_min == 120
     for step in ("train-run-a", "train-run-b"):
-        assert b[step] == 140 and b[step] - guard_min >= 50, step
+        assert b[step] == 160 and b[step] - guard_min >= 40, step
     assert 7 * 60 <= sum(b.values()) <= 8 * 60, "about 8 hours in all, inside Kaggle's 12"
 
 
@@ -754,3 +754,118 @@ def test_the_notebook_and_the_landing_tool_run_tag_v2():
     assert re.search(r'^TAG = "t2s-n21-v2"', _code(), re.MULTILINE) and land.TAG == "t2s-n21-v2"
     assert cli.build_parser().parse_args(["land", "z.zip"]).tag == "t2s-n21-v2"
     assert "t2s-n21-v2" in SPEC
+
+
+# ---------- re-review of d5ee7ef (before tag t2s-n21-v2) ----------
+
+
+def test_the_guard_has_room_over_the_slow_end_and_the_spec_quotes_the_reproduced_arithmetic():
+    """L-14: from the committed padding measurement, the guard trips below padded_tokens / time_budget_s, and the
+    slow end of the estimate (800 tokens/s) must sit well inside it."""
+    m = json.loads((ROOT / "results" / "data" / "train_padding_laptop.json").read_text())
+    budget = REAL_CFG["train"]["time_budget_s"]
+    assert budget == 7200
+    trip = m["padded_tokens"] / budget
+    slow = m["padded_tokens"] / 800
+    assert slow <= 0.75 * budget, "the slow end uses at most three quarters of the guard"
+    d9 = DECISIONS.split("## D-9")[1].split("## D-10")[0]
+    for text in (SPEC, d9):
+        assert f"about {trip:.0f} padded tokens/s" in text and f"about {round(slow, -1):,.0f} s" in text
+
+
+def test_the_smoke_adapters_carry_the_config_peft_writes_for_the_trained_adapter(results):
+    trained = json.loads((results["work"] / "run-a" / "adapter" / "adapter_config.json").read_text())
+    for name in ("zero_adapter", "random_adapter"):
+        smoke = json.loads((results["work"] / "smoke" / name / "adapter_config.json").read_text())
+        assert smoke == trained, {k: (smoke.get(k), trained.get(k)) for k in set(smoke) | set(trained)
+                                  if smoke.get(k) != trained.get(k)}
+    code = _code()
+    assert "PEFT_SPEC = f\"peft=={KERNEL['peft']}\"" in code and '"{VLLM_SPEC}" numpy pyyaml "{PEFT_SPEC}"' in code, \
+        "the vLLM venv gets the kernel's own peft, so the config format matches"
+
+
+class _StoppedSchemaRead:
+    trusted = False
+    stop_reason = "timeout"
+
+    def execute(self, *a):
+        raise sqlite3.OperationalError("interrupted")
+
+
+def test_a_budget_hit_while_reading_the_schema_keeps_its_kind():
+    with pytest.raises(sqlrun.SqlError) as e:
+        sqlrun.state(_StoppedSchemaRead())
+    assert e.value.kind == "timeout"
+
+
+def test_the_smoke_config_matches_the_real_config_s_trained_adapter_too():
+    """With the real config (a pinned revision): peft records no revision for a trained adapter, so neither does the
+    smoke's; the base model is the Hub name."""
+    import tempfile
+
+    mc = {"hidden_size": 8, "intermediate_size": 16, "num_attention_heads": 2, "num_key_value_heads": 1,
+          "num_hidden_layers": 1}
+    out = generate.write_zero_adapter(REAL_CFG, Path(tempfile.mkdtemp()) / "z", mc)
+    conf = json.loads((out / "adapter_config.json").read_text())
+    assert conf["revision"] is None and conf["base_model_name_or_path"] == "Qwen/Qwen2.5-1.5B-Instruct"
+    assert conf["inference_mode"] is True and conf["r"] == 16 and conf["lora_alpha"] == 32
+
+
+def test_a_failed_step_keeps_200_lines_of_its_tail(tmp_path):
+    ns = _helpers(tmp_path)
+    assert ns.measured("prep", "python3 -c \"[print('line', i) for i in range(300)]\"; exit 2", cwd=str(tmp_path)) is False
+    tail = ns.FAILED["tail"]
+    assert len(tail) == 200 and tail[-1] == "line 299" and tail[0] == "line 100"
+
+
+def test_the_fallback_zip_keeps_the_smoke_report(tmp_path):
+    ns = _helpers(tmp_path)
+    results = tmp_path / "repo" / "results" / "n21"
+    results.mkdir(parents=True)
+    (results / "smoke.json").write_text(json.dumps(SMOKE))
+    assert ns.measured("setup", lambda: None) and not ns.measured("vllm-smoke", "exit 1", cwd=str(tmp_path))
+    ns.write_session()
+    ns.PY = str(tmp_path / "no-python")  # t2s bundle cannot run: the notebook zips the record itself
+    ns.package()
+    with zipfile.ZipFile(tmp_path / "out" / "n21_results.zip") as z:
+        assert json.loads(z.read("n21/smoke.json")) == SMOKE and "n21/session.json" in z.namelist()
+
+
+def test_a_truncated_summary_cannot_stop_packaging(tmp_path):
+    ns = _helpers(tmp_path)
+    results = tmp_path / "repo" / "results" / "n21"
+    results.mkdir(parents=True)
+    (results / "summary.json").write_text('{"runs": {"run-a": ')  # cut off mid-write
+    cell = next(src for src, kind in _cells() if kind == "code" and "session = write_session()" in src)
+    exec(compile(cell, "session-cell", "exec"), vars(ns))  # noqa: S102 - our own notebook cell; it must not raise
+
+
+@pytest.mark.parametrize("sql, kind", [
+    ("CREATE TABLE big AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 60000) SELECT x FROM c",
+     "limit"),  # reading the end state fetches more than MAX_ROWS rows
+    (f"CREATE VIEW slow AS {SLOW}", "timeout"),  # reading the view runs past the deadline
+])
+def test_a_budget_hit_while_reading_the_end_state_is_classified_not_unreadable(monkeypatch, sql, kind):
+    monkeypatch.setattr(sqlrun, "WALL_SECONDS", 0.3)
+    monkeypatch.setattr(sqlrun, "MAX_VM_STEPS", 10**12)
+    got, ran = evaluate.run_prediction(CTX, sql, False)
+    assert (got, ran) == (None, kind)
+    con = sqlrun.database(CTX)
+    try:
+        sqlrun.run(con, "CREATE VIEW gone AS SELECT * FROM plots; DROP TABLE plots")
+        assert sqlrun.state(con)["view:gone"] == "unreadable", "a genuine error still reads as unreadable"
+    finally:
+        con.close()
+
+
+def test_d4_and_the_spec_say_what_a_budget_hit_in_the_end_state_read_does():
+    d4 = DECISIONS.split("## D-4")[1].split("## D-5")[0]
+    section = SPEC.split("## Per-row metrics")[1].split("\n## ")[0]
+    for text in (d4, section):
+        assert "reading the end state" in text and "unreadable" in text
+
+
+def test_the_run_state_records_that_scoring_needs_all_four_passes():
+    run_state = (ROOT / "specs" / "N2.1-lora-1gpu-baseline" / "RUN-STATE.md").read_text()
+    known = run_state.split("## Known limits")[1].split("\n## ")[0]
+    assert "run-b" in known and "promotion" in known and "all four passes" in known
