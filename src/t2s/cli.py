@@ -109,19 +109,38 @@ def cmd_generate(a: argparse.Namespace) -> int:
     engine = a.engine or cfg["eval"].get("engine", "hf")
     max_new = int(cfg["eval"]["max_new_tokens"])
     results = Path(a.results)
+    by_label = {p.label: p for p in passes}
+    walls: dict[str, float] = {}
+
+    def write_pass(label: str, outs: list[dict], wall_s: float, meta: dict) -> None:
+        """Each pass is written as soon as it finishes, so a later failure or kill keeps the earlier passes."""
+        p = by_label[label]
+        d = results / "eval" / label
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "generations.jsonl").write_text("".join(
+            json.dumps({"id": r["id"], "text": o["text"], "prediction": generate.extract_sql(o["text"]),
+                        "n_tokens": o["n_tokens"], "finish_reason": o["finish_reason"]}) + "\n"
+            for r, o in zip(rows, outs, strict=True)))
+        (d / "meta.json").write_text(json.dumps({
+            "label": label, "style": p.style, "adapter": str(p.adapter) if p.adapter else None,
+            "adapter_sha256": _sha(p.adapter), "model": cfg["model"]["name"],
+            "model_revision": cfg["model"].get("revision"), "n": len(rows), "prompt_template": cfg["prompt_template"],
+            "simulated": cfg["simulated"], **meta, "wall_s": wall_s}, indent=2, sort_keys=True) + "\n")
+        walls[label] = wall_s
+        print(json.dumps({"pass": label, "written": str(d), "wall_s": wall_s}), flush=True)
+
     sampler = gpu.Sampler(gpu.smi_reader()).start()
     try:
         if engine == "vllm":
             tok = train.HFTokenizer(cfg["model"]["name"], cfg["model"].get("revision"))
             prompts = {p.label: generate.build_prompts(rows, cfg, tok, p.style) for p in passes}
-            outs, meta = generate.vllm_generate(cfg, passes, prompts, tok.stop_ids)
+            generate.vllm_generate(cfg, passes, prompts, tok.stop_ids, on_pass=write_pass)
         elif engine == "hf":
             import torch
 
             batch = int(cfg["eval"].get("batch_size", 16))
             train.require_device(cfg)
             on_gpu = torch.cuda.is_available() and cfg["train"].get("device", "auto") != "cpu"
-            outs, meta = {}, {"engine": "hf", "engine_version": train._versions()["transformers"], "wall_s": {}}
             for p in passes:
                 model, tok = train.load_adapter(cfg, p.adapter) if p.adapter else train.build_base(cfg)
                 if on_gpu:
@@ -129,29 +148,17 @@ def cmd_generate(a: argparse.Namespace) -> int:
                 start = time.monotonic()
                 texts = generate.hf_generate(model, tok, generate.build_prompts(rows, cfg, tok, p.style), max_new,
                                              batch)
-                meta["wall_s"][p.label] = time.monotonic() - start
-                meta["generation"] = generate.hf_settings(tok, max_new, batch)
-                outs[p.label] = [{"text": t, "n_tokens": None, "finish_reason": None} for t in texts]
+                meta = {"engine": "hf", "engine_version": train._versions()["transformers"],
+                        "generation": generate.hf_settings(tok, max_new, batch)}
+                write_pass(p.label, [{"text": t, "n_tokens": None, "finish_reason": None} for t in texts],
+                           time.monotonic() - start, meta)
                 del model
         else:
             raise ValueError(f"unknown engine {engine!r}")
     finally:
         sampler.stop()
-    sampler.write(results / "eval" / "gpu_samples.jsonl", run_id="n21-eval")
-    for p in passes:
-        d = results / "eval" / p.label
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "generations.jsonl").write_text("".join(
-            json.dumps({"id": r["id"], "text": o["text"], "prediction": generate.extract_sql(o["text"]),
-                        "n_tokens": o["n_tokens"], "finish_reason": o["finish_reason"]}) + "\n"
-            for r, o in zip(rows, outs[p.label], strict=True)))
-        (d / "meta.json").write_text(json.dumps({
-            "label": p.label, "style": p.style, "adapter": str(p.adapter) if p.adapter else None,
-            "adapter_sha256": _sha(p.adapter), "model": cfg["model"]["name"],
-            "model_revision": cfg["model"].get("revision"), "n": len(rows), "prompt_template": cfg["prompt_template"],
-            "simulated": cfg["simulated"], **{k: v for k, v in meta.items() if k != "wall_s"},
-            "wall_s": meta["wall_s"].get(p.label)}, indent=2, sort_keys=True) + "\n")
-    print(json.dumps({"engine": engine, "passes": [p.label for p in passes], "wall_s": meta["wall_s"]}))
+        sampler.write(results / "eval" / "gpu_samples.jsonl", run_id="n21-eval")
+    print(json.dumps({"engine": engine, "passes": [p.label for p in passes], "wall_s": walls}))
     return 0
 
 
@@ -170,8 +177,9 @@ def cmd_score(a: argparse.Namespace) -> int:
 
 
 def cmd_vllm_smoke(a: argparse.Namespace) -> int:
-    """Before any training: start vLLM exactly as the eval will (LoRA on), run 4 base prompts and one zero-adapter
-    LoRA request, and check the outputs (pre-run review, N2.1)."""
+    """Before any training: start vLLM exactly as the eval will (LoRA on), run 4 base prompts, then a zero-adapter and
+    a random-adapter LoRA request, and check the outputs (pre-run review, N2.1). With --publish the report also goes
+    into the results folder, pass or fail (review 2)."""
     from transformers import AutoConfig
 
     cfg = train.load_config(Path(a.config))
@@ -179,7 +187,8 @@ def cmd_vllm_smoke(a: argparse.Namespace) -> int:
     tok = train.HFTokenizer(m["name"], m.get("revision"))
     model_config = AutoConfig.from_pretrained(m["name"], revision=m.get("revision")).to_dict()
     rows = data.load_local(Path(a.source))["test"]
-    report = generate.vllm_smoke(cfg, rows, tok, Path(a.out), model_config)
+    report = generate.vllm_smoke(cfg, rows, tok, Path(a.out), model_config,
+                                 publish=Path(a.publish) if a.publish else None)
     print(json.dumps(report, indent=2))
     return 1 if report["problems"] else 0
 
@@ -193,8 +202,7 @@ def cmd_bundle(a: argparse.Namespace) -> int:
 def cmd_land(a: argparse.Namespace) -> int:
     from t2s import land
 
-    out = land.land(Path(a.zip), Path(a.repo), tag=a.tag, smoke_path=Path(a.smoke) if a.smoke else None,
-                    require_smoke=a.require_smoke)
+    out = land.land(Path(a.zip), Path(a.repo), tag=a.tag)
     print(land.format_outcome(out))
     if not out.landed:
         return 1
@@ -264,7 +272,8 @@ def build_parser() -> argparse.ArgumentParser:
     vs = sub.add_parser("vllm-smoke", help="start vLLM as the eval does; 4 base prompts and a zero-adapter LoRA")
     vs.add_argument("--config", required=True)
     vs.add_argument("--source", default=str(ROOT / "tests" / "fixtures" / "gretel_sample"))
-    vs.add_argument("--out", required=True, help="the zero adapter and smoke.json go here (outside results)")
+    vs.add_argument("--out", required=True, help="the zero and random adapters and smoke.json go here (outside results)")
+    vs.add_argument("--publish", help="also write the report here (results/n21/smoke.json: the JSON only)")
     vs.set_defaults(fn=cmd_vllm_smoke)
     bu = sub.add_parser("bundle", help="zip a results folder (refuses weight files)")
     bu.add_argument("--results", required=True)
@@ -273,9 +282,7 @@ def build_parser() -> argparse.ArgumentParser:
     la = sub.add_parser("land", help="validate the Kaggle results zip (untrusted) and land it in results/n21")
     la.add_argument("zip", help="n21_results.zip downloaded from the Kaggle Output panel")
     la.add_argument("--repo", default=str(ROOT), help="the train-to-serve checkout (default: this one)")
-    la.add_argument("--tag", default="t2s-n21-v1", help="the tag the notebook ran (its commit and prereg are the truth)")
-    la.add_argument("--smoke", help="smoke.json from /kaggle/working/n21/smoke/ (not inside the results zip)")
-    la.add_argument("--require-smoke", action="store_true", help="refuse unless smoke results are supplied or in the zip")
+    la.add_argument("--tag", default="t2s-n21-v2", help="the tag the notebook ran (its commit and prereg are the truth)")
     la.set_defaults(fn=cmd_land)
     gt = sub.add_parser("gold-timing", help="gold exclusions and timing on this machine")
     gt.add_argument("--data", default="data/processed")

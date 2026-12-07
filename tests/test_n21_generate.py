@@ -1,12 +1,11 @@
 """N2.1 generation: greedy and explicit on both engines (L-9), batched HF generation equals one row at a time."""
 import json
 import sys
-import types
 from pathlib import Path
 
 import pytest
 import torch
-from n21_helpers import build_tiny_hf_model, tiny_config
+from n21_helpers import FakeVllm, build_tiny_hf_model, tiny_config
 
 from t2s import data, generate, train
 
@@ -101,40 +100,7 @@ def test_bad_pass_specs_are_refused(bad):
         generate.parse_pass(bad)
 
 
-class _FakeVllm:
-    """Stands in for vllm: records the engine and sampling arguments and answers with a fixed completion."""
-
-    def __init__(self, answer=None):
-        """answer(prompt, lora_request) -> text; default a fixed completion."""
-        self.engine_kwargs = None
-        self.calls = []
-        fake = self
-
-        class LLM:
-            def __init__(self, **kwargs):
-                fake.engine_kwargs = kwargs
-
-            def generate(self, prompts, sampling_params, lora_request=None, use_tqdm=True):
-                fake.calls.append((prompts, sampling_params, lora_request))
-                def one(prompt):
-                    text = answer(prompt, lora_request) if answer else "SELECT 1;\n"
-                    return types.SimpleNamespace(outputs=[types.SimpleNamespace(text=text, token_ids=[1, 2, 3],
-                                                                                finish_reason="stop")])
-                return [one(pr) for pr in prompts]
-
-        class SamplingParams:
-            def __init__(self, **kwargs):
-                self.kwargs = kwargs
-
-        class LoRARequest:
-            def __init__(self, name, int_id, path):
-                self.args = (name, int_id, path)
-
-        self.vllm = types.ModuleType("vllm")
-        self.vllm.LLM, self.vllm.SamplingParams, self.vllm.__version__ = LLM, SamplingParams, "0.0-fake"
-        self.lora = types.ModuleType("vllm.lora")
-        self.request = types.ModuleType("vllm.lora.request")
-        self.request.LoRARequest = LoRARequest
+_FakeVllm = FakeVllm  # shared with the other N2.1 tests (n21_helpers)
 
 
 def test_vllm_engine_and_sampling_settings_are_explicit(monkeypatch, tmp_path):
@@ -159,6 +125,7 @@ def test_vllm_engine_and_sampling_settings_are_explicit(monkeypatch, tmp_path):
     assert kw["max_model_len"] == 1024 and kw["gpu_memory_utilization"] == 0.85
 
     (base_call, lora_call) = fake.calls
+    assert base_call[3] is False and lora_call[3] is False, "use_tqdm=False"
     assert base_call[0] == [{"prompt_token_ids": [5, 6]}, {"prompt_token_ids": [7]}], "token ids, not text"
     assert base_call[2] is None, "the base pass runs without an adapter"
     assert lora_call[2].args == ("run-a", 1, str(tmp_path / "a"))

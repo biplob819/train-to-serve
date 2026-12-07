@@ -1,0 +1,10 @@
+{
+  "what": "held-out rows by sql_task_type (D-4, D-6), counted from the prepared eval split",
+  "data_hash": "b2015433ff1723f46b53d533f3aa66bf843bfa0d2eea928c200b871bbacf3f0a",
+  "counts": {
+    "analytics and reporting": 3152,
+    "data definition": 26,
+    "data manipulation": 362,
+    "data retrieval": 39
+  }
+}

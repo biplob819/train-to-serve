@@ -142,3 +142,20 @@ It also found:
 **Control:**
 - Every per-example (here: per-row, per-run) metric states, in the spec, what it does when the example timed out, errored or was retried.
 - A test with such a case checks each per-example metric.
+
+## L-16: The failure paths of a GPU run were thinner than its happy path (N2.1 pre-run review 2)
+
+**What happened:** A second independent pre-run review of tag t2s-n21-v1 found no certain break but seven major issues, all on the paths a run takes when something goes wrong or runs slow:
+- Budgets were set from the expected times: the training step's kill was 10 minutes over its in-run guard, though model load, tokenising and saves come on top, and padding makes the compute tokens 1.68x the real ones.
+- A setup or smoke failure left no session.json and no zip, and `t2s generate` wrote nothing until all four passes had finished.
+- The smoke report was promised as evidence but never published.
+- A committed failed run would have made the contract test skip, as if no run had happened.
+- Validity could depend on CPU speed through wall-clock time left over from an earlier statement.
+- A mutation count was written without a log behind it, and a builder report said a key was covered when no test had it (`edit` in the denied functions).
+**Why:** Tests and estimates were written for the run that works. Each failure path was reasoned about, not exercised, and claims about tests were not checked against a log.
+**Control:**
+- Every notebook step, setup and the smoke included, goes through one wrapper, and tests run the notebook's own helpers on a setup and a smoke failure: session.json and the zip must exist and nothing may raise (tests/test_n21_review2.py).
+- Each step budget is tested against the in-run guard with a margin (50 min for training).
+- Partial outputs are written as they finish, and a test kills a later pass.
+- The contract test fails, rather than skips, on a committed failed or partial run.
+- A mutation count or "covered by" claim in RUN-STATE cites the log or the test that shows it, and keys are mutated one at a time with the "exactly these" pins deselected, so a behavioural test must catch each one.

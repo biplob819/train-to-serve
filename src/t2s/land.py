@@ -6,9 +6,12 @@
 2. It is extracted by hand (never `extractall`) into a fresh temp folder. Nothing in it is imported, executed or
    followed; it is only read as JSON, JSONL, text and a read-only SQLite file.
 3. It is validated against the contract: what `tests/test_n21_baseline_run.py`, `baseline.check_results`, the README and
-   the report read, plus provenance (tag commit, prereg, model revision, adapter hashes, GPU, driver).
-4. On PASS it is copied to results/n21 (never over an existing run). A run that failed (`failed_step` set) still
-   lands, labelled partial, because results are published pass or fail.
+   the report read, plus provenance (tag commit, the prereg's sha256 in session.json and summary.json against the
+   prereg at the tag, model revision, adapter hashes, GPU, driver). The vLLM smoke report is `n21/smoke.json` inside
+   the zip (review 2: there is no separate smoke file any more).
+4. On PASS it is copied to results/n21 (never over an existing run). A run that failed (`failed_step` set, setup and
+   the smoke included) still lands, labelled partial, because results are published pass or fail. LANDING.json
+   records the prereg's last commit, read from the full history at the tag (the notebook's depth-1 clone cannot).
 The tool drafts the compute-log row and prints the next commands. It makes no commits, leaves catalog status alone
 and sends nothing upstream.
 """
@@ -33,13 +36,13 @@ from pathlib import Path, PurePosixPath
 
 from t2s import baseline, generate, gpu, guards, train
 
-TAG = "t2s-n21-v1"
+TAG = "t2s-n21-v2"
 NODE = "N2.1"
 TOP = "n21"  # the single top-level folder of the zip (t2s bundle's prefix)
 HELD_OUT_ROWS = 3579
-MEASURED_STEPS = ("prep", "train-run-a", "train-run-b", "generate", "score")
-SMOKE_ROWS = 4
-SMOKE_MAX_BYTES = 1_048_576
+# The notebook steps a partial run may have failed at: every step but `package` (which writes the zip itself).
+FAILABLE_STEPS = ("setup", "vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score")
+BEFORE_SMOKE_PASSED = ("setup", "vllm-smoke")  # a run that failed here has no passing smoke report
 CONFIG = Path("configs") / "train" / "lora_1gpu.yaml"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 DRIVER = re.compile(r"\d+(\.\d+)+")
@@ -73,6 +76,7 @@ class Expect:
     tag_commit: str
     prereg_sha256: str  # docs/prereg.md at the tag: the one the notebook cloned
     prereg_now_sha256: str | None  # docs/prereg.md in the working tree; must be the same bytes
+    prereg_commit: str | None  # the last commit that changed docs/prereg.md, at the tag (full history)
     model: str
     model_revision: str | None
     data_hash: str
@@ -223,6 +227,7 @@ def expectations(repo: Path, tag: str = TAG) -> Expect:
     try:
         commit = _git(repo, "rev-list", "-n", "1", tag).decode().strip()
         prereg = _git(repo, "show", f"{tag}:docs/prereg.md")
+        prereg_commit = _git(repo, "rev-list", "-n", "1", tag, "--", "docs/prereg.md").decode().strip() or None
     except (OSError, subprocess.CalledProcessError) as exc:
         raise Refused(f"cannot resolve tag {tag} and its docs/prereg.md with git ({type(exc).__name__}): "
                       "run this from the train-to-serve checkout that has the tag") from exc
@@ -236,6 +241,7 @@ def expectations(repo: Path, tag: str = TAG) -> Expect:
     cfg = train.load_config(repo / CONFIG)
     return Expect(tag=tag, tag_commit=commit, prereg_sha256=_sha256(prereg),
                   prereg_now_sha256=_sha256(prereg_now.read_bytes()) if prereg_now.is_file() else None,
+                  prereg_commit=prereg_commit,
                   model=cfg["model"]["name"], model_revision=cfg["model"].get("revision"),
                   data_hash=manifest["data_hash"], n_eval=HELD_OUT_ROWS, max_steps=int(cfg["train"]["max_steps"]),
                   config_hash=train.config_hash(cfg))
@@ -266,36 +272,7 @@ def excluded_warnings(summary: dict) -> list[str]:
 
 def smoke_problems(smoke) -> list[str]:
     """The vLLM smoke report, re-checked from its outputs (its own `problems` field is not trusted)."""
-    if not isinstance(smoke, dict):
-        return ["smoke: the report is not a JSON object"]
-    out = []
-    if smoke.get("problems") != []:
-        out.append(f"smoke: the report lists problems: {smoke.get('problems')!r}")
-    if smoke.get("n") != SMOKE_ROWS:
-        out.append(f"smoke: n is {smoke.get('n')!r}, expected {SMOKE_ROWS}")
-    if not isinstance(smoke.get("engine_version"), str) or not smoke["engine_version"]:
-        out.append("smoke: engine_version is missing")
-    lists = {k: smoke.get(k) for k in ("base", "zero", "random")}
-    bad = [k for k, v in lists.items() if not isinstance(v, list) or not all(isinstance(t, str) for t in v)]
-    if bad:
-        return out + [f"smoke: missing or malformed {', '.join(bad)} outputs"]
-    if any(len(v) != SMOKE_ROWS for v in lists.values()):
-        return out + [f"smoke: base, zero and random must each hold outputs for {SMOKE_ROWS} prompts"]
-    return out + [f"smoke: {p}" for p in generate.smoke_check(lists["base"], lists["zero"], lists["random"])]
-
-
-def read_smoke_file(path: Path) -> tuple[dict | None, list[str]]:
-    """Read a smoke report passed with --smoke: only whether it can be read; `validate` checks what it says."""
-    path = Path(path)
-    if path.is_symlink() or not path.is_file():
-        return None, [f"smoke file {path.name!r} is not a regular file"]
-    if path.stat().st_size > SMOKE_MAX_BYTES:
-        return None, [f"smoke file {path.name!r} is larger than {SMOKE_MAX_BYTES} bytes"]
-    try:
-        smoke = strict_json(path.read_text())
-    except (ValueError, UnicodeDecodeError) as exc:
-        return None, [f"smoke file {path.name!r} is not valid JSON ({exc})"]
-    return smoke, []
+    return [f"smoke: {p}" for p in generate.smoke_report_problems(smoke)]
 
 
 def _session_problems(s, expect: Expect, mode: str) -> list[str]:
@@ -312,6 +289,12 @@ def _session_problems(s, expect: Expect, mode: str) -> list[str]:
         p.append(f"session engine is {s.get('engine')!r}, expected {expect.engine!r}")
     if "failed_step" not in s:
         p.append("session failed_step is missing")
+    if s.get("prereg_sha256") != expect.prereg_sha256:
+        p.append(f"session prereg_sha256 {s.get('prereg_sha256')!r} is not the sha256 of docs/prereg.md at the tag "
+                 f"({expect.prereg_sha256[:12]})")
+    if mode != "full" and s.get("failed_step") == "setup":
+        # Setup can fail before the GPU, the kernel's packages or the vLLM venv are known; the rest still counts.
+        return p + _session_common(s, mode)
     gpus = s.get("gpus")
     if not isinstance(gpus, list) or not gpus or not all(isinstance(g, str) for g in gpus):
         p.append("session gpus is missing or not a list of nvidia-smi lines")
@@ -324,17 +307,22 @@ def _session_problems(s, expect: Expect, mode: str) -> list[str]:
             p.append(f"session gpus: no {expect.gpu_name} listed ({gpus})")
     if not _num(s.get("driver_cuda"), positive=True):
         p.append("session driver_cuda is missing or not a number")
-    hours = s.get("session_hours")
-    if not (_num(hours, positive=True) and hours <= 48):
-        p.append(f"session_hours {hours!r} is not a duration in hours")
-    if not (isinstance(s.get("finished_at"), str) and FINISHED.fullmatch(s["finished_at"])):
-        p.append(f"session finished_at {s.get('finished_at')!r} is not a UTC timestamp")
     for key in ("vllm", "sqlite"):
         if not isinstance(s.get(key), str) or not s[key].strip():
             p.append(f"session {key} version is missing")
     pk = s.get("kernel_packages")
     if not isinstance(pk, dict) or not all(isinstance(pk.get(k), str) and pk[k] for k in ("torch", "transformers", "peft")):
         p.append("session kernel_packages lacks torch, transformers or peft versions")
+    return p + _session_common(s, mode)
+
+
+def _session_common(s: dict, mode: str) -> list[str]:
+    p: list[str] = []
+    hours = s.get("session_hours")
+    if not (_num(hours, positive=True) and hours <= 48):
+        p.append(f"session_hours {hours!r} is not a duration in hours")
+    if not (isinstance(s.get("finished_at"), str) and FINISHED.fullmatch(s["finished_at"])):
+        p.append(f"session finished_at {s.get('finished_at')!r} is not a UTC timestamp")
     steps = s.get("steps_min")
     if not isinstance(steps, dict) or not all(_num(v) for v in steps.values()) or (mode == "full" and not steps):
         p.append("session steps_min is missing or not minutes per step")
@@ -342,8 +330,8 @@ def _session_problems(s, expect: Expect, mode: str) -> list[str]:
         if s.get("failed_step") is not None or s.get("error") is not None:
             p.append("session error is set although failed_step is None")
     else:
-        if s.get("failed_step") not in MEASURED_STEPS:
-            p.append(f"session failed_step {s.get('failed_step')!r} is not one of {', '.join(MEASURED_STEPS)}")
+        if s.get("failed_step") not in FAILABLE_STEPS:
+            p.append(f"session failed_step {s.get('failed_step')!r} is not one of {', '.join(FAILABLE_STEPS)}")
         if not isinstance(s.get("error"), str) or not s["error"].strip():
             p.append("session error is empty for a failed run")
     return p
@@ -441,7 +429,8 @@ def _summary_problems(s, expect: Expect) -> list[str]:
     p = []
     for key, want in (("model", expect.model), ("model_revision", expect.model_revision),
                       ("data_hash", expect.data_hash), ("n_eval", expect.n_eval), ("git_sha", expect.tag_commit),
-                      ("simulated", False), ("labels", list(baseline.LABELS))):
+                      ("simulated", False), ("labels", list(baseline.LABELS)),
+                      ("prereg_sha256", expect.prereg_sha256)):
         if s.get(key) != want:
             p.append(f"summary {key} is {s.get(key)!r}, expected {want!r}")
     if expect.config_hash is not None and s.get("config_hash") != expect.config_hash:
@@ -491,9 +480,8 @@ def _guard(problems: list[str], what: str, fn):
         problems.append(f"{what}: could not be checked ({type(exc).__name__}: {exc})")
 
 
-def validate(root: Path, expect: Expect, *, smoke=None) -> Report:
-    """Every problem with an extracted results folder (nothing stops at the first). `smoke` is a smoke report
-    supplied apart from the zip."""
+def validate(root: Path, expect: Expect) -> Report:
+    """Every problem with an extracted results folder (nothing stops at the first)."""
     root = Path(root)
     rep = Report()
     docs = _Docs(root, rep.problems)
@@ -548,7 +536,7 @@ def validate(root: Path, expect: Expect, *, smoke=None) -> Report:
     else:
         have = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
         want = ["summary.json", "gold.json", "promotion.json", "repeatability.json", "quality.jsonl", "registry.sqlite",
-                "pip-freeze.txt"]
+                "pip-freeze.txt", "smoke.json"]
         want += [f"runs/{lab}/{f}" for lab in baseline.RUN_LABELS for f in RUN_FILES]
         want += [f"eval/{lab}/{f}" for lab in baseline.LABELS for f in EVAL_FILES]
         absent = [f for f in want if f not in have]
@@ -559,17 +547,21 @@ def validate(root: Path, expect: Expect, *, smoke=None) -> Report:
     if expect.prereg_now_sha256 != expect.prereg_sha256:
         rep.problems.append("prereg: docs/prereg.md is missing or differs from the one at the tag the run cloned "
                             f"(tag {expect.prereg_sha256[:12]}, now {(expect.prereg_now_sha256 or 'none')[:12]})")
-    zip_smoke = docs.get("smoke.json")
+    failed_at = session.get("failed_step") if isinstance(session, dict) else None
+    smoke_state = "absent"
     if (root / "smoke.json").is_file():
-        rep.problems += smoke_problems(zip_smoke)
-    if smoke is not None:
-        rep.problems += smoke_problems(smoke)
-    rep.facts = _facts(rep.mode, session, summary, train_summaries, expect,
-                       "checked" if (zip_smoke is not None or smoke is not None) else "not supplied")
-    if rep.facts["smoke"] == "not supplied":
-        rep.warnings.append("smoke results not checked: the notebook writes smoke.json to /kaggle/working/n21/smoke/, "
-                            "outside the results zip. Download it and pass --smoke <file> (the run only got this far "
-                            "because the notebook's own smoke step passed).")
+        found = smoke_problems(docs.get("smoke.json"))
+        smoke_state = "failed" if found else "checked"
+        if full:
+            pass  # check_results requires smoke.json and re-checks it (its problems are listed above)
+        elif failed_at in BEFORE_SMOKE_PASSED:
+            rep.notes += [f"the smoke report records why the run stopped: {x}" for x in found]
+        else:
+            rep.problems += found
+    elif not full and failed_at not in BEFORE_SMOKE_PASSED:
+        rep.problems.append(f"missing smoke.json: the run passed its smoke before it failed at {failed_at}, so the "
+                            "smoke report must be in the zip")
+    rep.facts = _facts(rep.mode, session, summary, train_summaries, expect, smoke_state)
     return rep
 
 
@@ -581,7 +573,8 @@ def _facts(mode: str, session, summary, train_summaries: dict, expect: Expect, s
     if summary and isinstance(summary.get("runs"), dict):
         run_ids = dict(summary["runs"])
     return {"status": mode, "failed_step": s.get("failed_step"), "tag": expect.tag, "tag_commit": expect.tag_commit,
-            "prereg_sha256": expect.prereg_sha256, "model": expect.model, "model_revision": expect.model_revision,
+            "prereg_sha256": expect.prereg_sha256, "prereg_commit": expect.prereg_commit, "model": expect.model,
+            "model_revision": expect.model_revision,
             "run_ids": run_ids,
             "adapter_sha256": {lab: ts.get("adapter_sha256") for lab, ts in train_summaries.items()
                                if isinstance(ts, dict)},
@@ -594,7 +587,7 @@ def _facts(mode: str, session, summary, train_summaries: dict, expect: Expect, s
 
 def compute_log_row(facts: dict) -> str:
     gpus = facts["gpus"]
-    gpu_cell = f"{facts['gpu_name']} (1 of {len(gpus)} GPUs used)"
+    gpu_cell = f"{facts['gpu_name']} (1 of {len(gpus)} GPUs used)" if gpus else "no GPU recorded (setup failed)"
     ids = [i for i in facts["run_ids"].values() if i]
     if facts["status"] == "partial":
         what = f"{NODE} LoRA baseline, PARTIAL: failed at {facts['failed_step']} (tag {facts['tag']})"
@@ -639,8 +632,8 @@ def _existing_run(results: Path) -> str | None:
     return None
 
 
-def land(zip_path: Path, repo: Path, *, expect: Expect | None = None, tag: str = TAG, smoke_path: Path | None = None,
-         limits: Limits = DEFAULT_LIMITS, require_smoke: bool = False, now: dt.datetime | None = None) -> Outcome:
+def land(zip_path: Path, repo: Path, *, expect: Expect | None = None, tag: str = TAG,
+         limits: Limits = DEFAULT_LIMITS, now: dt.datetime | None = None) -> Outcome:
     zip_path, repo = Path(zip_path), Path(repo)
     results = repo / "results" / "n21"
     if blocked := _existing_run(results):
@@ -652,10 +645,6 @@ def land(zip_path: Path, repo: Path, *, expect: Expect | None = None, tag: str =
         return Outcome(problems=exc.problems)
 
     problems: list[str] = []
-    smoke = None
-    if smoke_path is not None:
-        smoke, found = read_smoke_file(Path(smoke_path))
-        problems += found
     if not zip_path.is_file():
         return Outcome(problems=problems + [f"{zip_path.name!r} is not a file"])
     try:
@@ -672,31 +661,28 @@ def land(zip_path: Path, repo: Path, *, expect: Expect | None = None, tag: str =
                 root = extract(zf, tmp)
             except Exception as exc:  # noqa: BLE001 - a corrupt or hostile zip can fail in zlib, lzma, bz2 or zipfile
                 return Outcome(problems=[f"extracting the zip failed ({type(exc).__name__}: {exc})"])
-            rep = validate(root, expect, smoke=smoke)
+            rep = validate(root, expect)
             out = Outcome(status=rep.mode, problems=rep.problems, warnings=rep.warnings, notes=rep.notes,
                           facts=rep.facts)
-            if require_smoke and rep.facts["smoke"] != "checked":
-                out.problems.append("smoke results were not supplied (--require-smoke)")
             if out.problems:
                 return out
             out.log_row = compute_log_row(out.facts)
             out.next_commands = next_commands(repo, out.facts)
-            _copy_in(root, results, out, zip_path, smoke, now)
+            _copy_in(root, results, out, zip_path, now)
             return out
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _copy_in(root: Path, results: Path, out: Outcome, zip_path: Path, smoke, now: dt.datetime | None) -> None:
+def _copy_in(root: Path, results: Path, out: Outcome, zip_path: Path, now: dt.datetime | None) -> None:
     stage = results.parent / f".n21-landing-{uuid.uuid4().hex[:8]}"
     try:
         results.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(root, stage, symlinks=True)
-        if smoke is not None and not (stage / "smoke.json").exists():
-            (stage / "smoke.json").write_text(json.dumps(smoke, indent=2) + "\n")
         f = out.facts
-        info = {**{k: f[k] for k in ("status", "failed_step", "tag", "tag_commit", "prereg_sha256", "model",
-                                     "model_revision", "run_ids", "adapter_sha256", "gpus", "driver", "smoke")},
+        info = {**{k: f[k] for k in ("status", "failed_step", "tag", "tag_commit", "prereg_sha256", "prereg_commit",
+                                     "model", "model_revision", "run_ids", "adapter_sha256", "gpus", "driver",
+                                     "smoke")},
                 "zip_name": zip_path.name, "zip_sha256": _sha256(zip_path.read_bytes()),
                 "landed_at": (now or dt.datetime.now(dt.UTC)).strftime("%Y-%m-%dT%H:%M:%SZ"), "tool": "t2s land"}
         (stage / "LANDING.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
@@ -723,7 +709,8 @@ def format_outcome(out: Outcome) -> str:
     lines += [f"WARNING: {w}" for w in out.warnings]
     lines += [f"note: {n}" for n in out.notes]
     if out.landed:
-        lines.append(f"provenance: prereg sha256 {f['prereg_sha256'][:12]}, model {f['model']}@{(f['model_revision'] or 'none')[:12]}, "
+        lines.append(f"provenance: prereg sha256 {f['prereg_sha256'][:12]} (last changed in "
+                     f"{(f.get('prereg_commit') or 'unknown')[:12]}), model {f['model']}@{(f['model_revision'] or 'none')[:12]}, "
                      f"GPU {f['gpu_name']}, driver {f['driver']}, runs {f['run_ids']}")
         lines.append(f"adapter sha256 (weights stay out of git): {f['adapter_sha256']}")
         lines += ["", "1. Append this row to docs/compute-log.md (the contract test needs the run ids in it):",

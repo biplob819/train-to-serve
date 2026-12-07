@@ -4,8 +4,13 @@ Execution accuracy (D-4): the predicted and the gold SQL each run on their own f
 row's database. A prediction is correct when
   - the rows returned by its last statement equal the gold's (as a multiset, or in order when the gold SQL
     has ORDER BY; floats rounded to 6 places; column names ignored), and
-  - the database contents afterwards equal the gold's, so data-changing gold SQL is scored too.
-Valid SQL (D-4): every statement of the output compiles against the row's schema. Nothing is run.
+  - the database contents afterwards equal the gold's, so data-changing gold SQL is scored too (floats rounded to
+    6 places there as well).
+Valid SQL (D-4): every statement of the output compiles against the row's schema, each compile with its own fresh
+budget.
+
+N2.1 review 2 (L-15): every scored row records `pred_error`, how its execution (`exec`) and its validity check
+(`valid`) ended: `none`, `error`, `timeout` or `limit` (sqlrun.classify).
 
 N2.1: each row's gold outcome is computed once (`gold_outcomes`) and shared by every model scored on it. A gold that
 fails or hits the sandbox limits at eval time (another SQLite build, a slower CPU) is a recorded exclusion with its
@@ -22,7 +27,8 @@ from dataclasses import dataclass, field
 from t2s import sqlrun
 
 # Written to quality.evalkit_version. 2 (N2.1): FK and CHECK constraints in the end state; failed gold excluded.
-EVALKIT_VERSION = "t2s-eval-2"
+# 3 (N2.1 review 2): per-row pred_error; end-state floats rounded; each compile in the validity check has its own budget.
+EVALKIT_VERSION = "t2s-eval-3"
 _ORDER_BY = re.compile(r"\border\s+by\b", re.IGNORECASE)
 # Comments, string literals and quoted identifiers, removed before looking for ORDER BY.
 _NOT_CODE = re.compile(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]", re.DOTALL)
@@ -35,39 +41,42 @@ class Score:
     valid_sql_rate: float  # 0-100, over the scored rows
     correct: list[int | None]  # per input row; None where the row is excluded
     valid: list[int | None]
-    excluded: dict = field(default_factory=dict)  # row id -> reason ("timeout" | "error")
+    excluded: dict = field(default_factory=dict)  # row id -> reason ("timeout" | "limit" | "error")
     n_total: int = 0
+    pred_error: list[dict | None] = field(default_factory=list)  # per input row {"exec": kind, "valid": kind}
 
 
 @dataclass
 class Gold:
     ordered: bool
     outcome: tuple | None  # (rows, end state); None when excluded
-    reason: str | None  # None, "timeout" (a sandbox time or step limit) or "error"
+    reason: str | None  # None, "timeout" (the wall clock), "limit" (a sandbox cap such as the VM steps) or "error"
     ms: float  # wall time of the gold run (context, gold SQL, end-state read)
 
 
-def _norm(value: object) -> object:
-    return round(value, 6) if isinstance(value, float) else value
-
-
 def _rows(rows: list[tuple], ordered: bool) -> list:
-    normed = [tuple(_norm(v) for v in r) for r in rows]
+    normed = sqlrun.norm_rows(rows)
     return normed if ordered else sorted(normed, key=repr)
 
 
-def _outcome(context: str, sql: str, ordered: bool) -> tuple[list, dict] | None:
+def run_prediction(context: str, sql: str, ordered: bool) -> tuple[tuple[list, dict] | None, str]:
+    """(rows of the last statement and the end state, or None) and how the run ended: `none`, `error`, `timeout` or
+    `limit`."""
     try:
         con = sqlrun.database(context)
-    except sqlrun.SqlError:
-        return None
+    except sqlrun.SqlError as exc:
+        return None, exc.kind
     try:
         rows = sqlrun.run(con, sql)
-        return _rows(rows, ordered), sqlrun.state(con)
-    except sqlrun.SqlError:
-        return None
+        return (_rows(rows, ordered), sqlrun.state(con)), "none"
+    except sqlrun.SqlError as exc:
+        return None, exc.kind
     finally:
         con.close()
+
+
+def _outcome(context: str, sql: str, ordered: bool) -> tuple[list, dict] | None:
+    return run_prediction(context, sql, ordered)[0]
 
 
 def gold_is_ordered(gold: str) -> bool:
@@ -78,22 +87,8 @@ def gold_is_ordered(gold: str) -> bool:
 def gold_outcome(row: dict) -> Gold:
     ordered = gold_is_ordered(row["sql"])
     start = time.perf_counter()
-    try:
-        con = sqlrun.database(row["sql_context"])
-    except sqlrun.SqlError as exc:
-        return Gold(ordered, None, _reason(exc), 1000 * (time.perf_counter() - start))
-    try:
-        rows = sqlrun.run(con, row["sql"])
-        outcome, reason = (_rows(rows, ordered), sqlrun.state(con)), None
-    except sqlrun.SqlError as exc:
-        outcome, reason = None, _reason(exc)
-    finally:
-        con.close()
-    return Gold(ordered, outcome, reason, 1000 * (time.perf_counter() - start))
-
-
-def _reason(exc: Exception) -> str:
-    return "timeout" if "interrupt" in str(exc).lower() else "error"
+    outcome, kind = run_prediction(row["sql_context"], row["sql"], ordered)
+    return Gold(ordered, outcome, None if kind == "none" else kind, 1000 * (time.perf_counter() - start))
 
 
 def gold_outcomes(rows: list[dict]) -> list[Gold]:
@@ -114,7 +109,7 @@ def gold_report(rows: list[dict], gold: list[Gold]) -> dict:
         "excluded": {str(r["id"]): g.reason for r, g in zip(rows, gold, strict=True) if g.reason},
         "timing_ms": {"n": len(ms), "mean": round(statistics.fmean(ms), 3) if ms else None,
                       "p50": q(0.50), "p90": q(0.90), "p99": q(0.99), "max": round(ms[-1], 3)} if ms else {"n": 0},
-        "over_1s": sum(1 for m in ms if m > 1000), "over_half_limit": sum(1 for m in ms if m > 500 * sqlrun.WALL_SECONDS),
+        "over_1s": sum(1 for m in ms if m > 1000),
     }
 
 
@@ -127,15 +122,21 @@ def execution_match(context: str, gold: str, predicted: str) -> bool:
     return got is not None and got == want
 
 
-def is_valid_sql(context: str, predicted: str) -> bool:
+def validity(context: str, predicted: str) -> str:
+    """How the validity check ended (sqlrun.compile_check): `none` means valid. It runs on its own fresh database,
+    apart from the execution check, and every compile in it has its own budget."""
     try:
         con = sqlrun.database(context)
-    except sqlrun.SqlError:
-        return False
+    except sqlrun.SqlError as exc:
+        return exc.kind
     try:
-        return sqlrun.compiles(con, predicted)
+        return sqlrun.compile_check(con, predicted)
     finally:
         con.close()
+
+
+def is_valid_sql(context: str, predicted: str) -> bool:
+    return validity(context, predicted) == "none"
 
 
 def score(rows: list[dict], predictions: list[str], gold: list[Gold] | None = None) -> Score:
@@ -150,22 +151,26 @@ def score(rows: list[dict], predictions: list[str], gold: list[Gold] | None = No
         raise ValueError("gold outcomes must cover the same rows")
     correct: list[int | None] = []
     valid: list[int | None] = []
+    errors: list[dict | None] = []
     excluded = {}
     for r, p, g in zip(rows, predictions, gold, strict=True):
         if g.reason:
             excluded[r.get("id")] = g.reason
             correct.append(None)
             valid.append(None)
+            errors.append(None)
             continue
-        got = _outcome(r["sql_context"], p, g.ordered)
+        got, ran = run_prediction(r["sql_context"], p, g.ordered)
+        checked = validity(r["sql_context"], p)
         correct.append(int(got is not None and got == g.outcome))
-        valid.append(int(is_valid_sql(r["sql_context"], p)))
+        valid.append(int(checked == "none"))
+        errors.append({"exec": ran, "valid": checked})
     kept_c = [c for c in correct if c is not None]
     kept_v = [v for v in valid if v is not None]
     n = len(kept_c)
     return Score(n=n, exec_acc=100.0 * sum(kept_c) / n if n else 0.0,
                  valid_sql_rate=100.0 * sum(kept_v) / n if n else 0.0, correct=correct, valid=valid,
-                 excluded=excluded, n_total=len(rows))
+                 excluded=excluded, n_total=len(rows), pred_error=errors)
 
 
 def by_type(rows: list[dict], s: Score) -> dict:

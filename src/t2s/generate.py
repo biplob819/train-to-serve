@@ -107,9 +107,10 @@ def hf_settings(tok, max_new_tokens: int, batch_size: int) -> dict:
 
 
 def vllm_generate(cfg: dict, passes: list[Pass], prompts: dict[str, list[list[int]]],
-                  stop_ids: list[int]) -> tuple[dict[str, list[dict]], dict]:
+                  stop_ids: list[int], on_pass=None) -> tuple[dict[str, list[dict]], dict]:
     """All passes on one vLLM engine; adapter passes go in as LoRA requests. Returns completions per label and the
-    settings to record."""
+    settings to record. `on_pass(label, completions, wall_s, meta)` runs as soon as each pass finishes, so a later
+    pass that fails or is killed leaves the earlier ones written (N2.1 review 2)."""
     import vllm
     from vllm import LLM, SamplingParams
     from vllm.lora.request import LoRARequest
@@ -130,6 +131,8 @@ def vllm_generate(cfg: dict, passes: list[Pass], prompts: dict[str, list[list[in
     sampling = {"temperature": 0.0, "top_p": 1.0, "repetition_penalty": 1.0,
                 "max_tokens": int(e["max_new_tokens"]), "stop": [STOP_TEXT], "stop_token_ids": list(stop_ids),
                 "seed": seed}
+    meta = {"engine": "vllm", "engine_version": getattr(vllm, "__version__", "unknown"), "engine_args": engine_args,
+            "sampling": sampling}
     llm = LLM(**engine_args)
     sp = SamplingParams(**sampling)
     out: dict[str, list[dict]] = {}
@@ -141,12 +144,15 @@ def vllm_generate(cfg: dict, passes: list[Pass], prompts: dict[str, list[list[in
             lora_id += 1
             req = LoRARequest(p.label, lora_id, str(p.adapter))
         start = time.monotonic()
-        res = llm.generate([{"prompt_token_ids": ids} for ids in prompts[p.label]], sp, lora_request=req)
+        # use_tqdm=False: a progress bar rewrites one line thousands of times in the notebook log and its tail.
+        res = llm.generate([{"prompt_token_ids": ids} for ids in prompts[p.label]], sp, lora_request=req,
+                           use_tqdm=False)
         walls[p.label] = time.monotonic() - start
         out[p.label] = [{"text": r.outputs[0].text, "n_tokens": len(r.outputs[0].token_ids),
                          "finish_reason": r.outputs[0].finish_reason} for r in res]
-    return out, {"engine": "vllm", "engine_version": getattr(vllm, "__version__", "unknown"),
-                 "engine_args": engine_args, "sampling": sampling, "wall_s": walls}
+        if on_pass is not None:
+            on_pass(p.label, out[p.label], walls[p.label], meta)
+    return out, {**meta, "wall_s": walls}
 
 
 # ---------- vLLM smoke before training (pre-run review) ----------
@@ -217,6 +223,11 @@ def write_random_adapter(cfg: dict, out: Path, model_config: dict, seed: int = R
     return _write_adapter(cfg, out, model_config, make)
 
 
+# Any SQL statement counts as SQL in a base output: fixture row 203, one of the smoke prompts, is a DELETE.
+SQL_KEYWORDS = ("SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP", "WITH", "REPLACE")
+_SQL = re.compile(r"\b(?:" + "|".join(SQL_KEYWORDS) + r")\b", re.IGNORECASE)
+
+
 def _broken(text: str) -> str | None:
     t = (text or "").strip()
     if not t:
@@ -229,13 +240,14 @@ def _broken(text: str) -> str | None:
 
 
 def smoke_check(base: list[str], zero: list[str], random: list[str]) -> list[str]:
-    """Problems with the smoke outputs: base outputs neither empty nor degenerate; SQL in at least 3 of 4 base
-    outputs; the zero adapter leaves every output identical (same engine, same batch), so its outputs pass the same
-    checks; the random adapter changes at least one (its outputs may be any text)."""
+    """Problems with the smoke outputs: base outputs neither empty nor degenerate; SQL (any statement keyword in
+    SQL_KEYWORDS) in at least 3 of 4 base outputs; the zero adapter leaves every output identical (same engine, same
+    batch), so its outputs pass the same checks; the random adapter changes at least one (its outputs may be any
+    text)."""
     problems = [f"base {i}: {why}" for i, t in enumerate(base) if (why := _broken(t))]
     n = len(base)
-    if sum("SELECT" in t.upper() for t in base) < n - 1:
-        problems.append("fewer than 3 of 4 base outputs contain SELECT")
+    if sum(bool(_SQL.search(t or "")) for t in base) < n - 1:
+        problems.append(f"fewer than {n - 1} of {n} base outputs contain SQL ({', '.join(SQL_KEYWORDS)})")
     if any(a != b for a, b in zip(base, zero, strict=True)):
         problems.append("the zero adapter changed an output: LoRA kernels suspect")
     if all(a == b for a, b in zip(base, random, strict=True)):
@@ -243,9 +255,32 @@ def smoke_check(base: list[str], zero: list[str], random: list[str]) -> list[str
     return problems
 
 
-def vllm_smoke(cfg: dict, rows: list[dict], tok, out: Path, model_config: dict) -> dict:
+def smoke_report_problems(smoke) -> list[str]:
+    """A smoke report, re-checked from its outputs (its own `problems` field is not trusted). Used by check_results
+    and by `t2s land`."""
+    if not isinstance(smoke, dict):
+        return ["the report is not a JSON object"]
+    out = []
+    if smoke.get("problems") != []:
+        out.append(f"the report lists problems: {smoke.get('problems')!r}")
+    if smoke.get("n") != SMOKE_ROWS:
+        out.append(f"n is {smoke.get('n')!r}, expected {SMOKE_ROWS}")
+    if not isinstance(smoke.get("engine_version"), str) or not smoke["engine_version"]:
+        out.append("engine_version is missing")
+    lists = {k: smoke.get(k) for k in ("base", "zero", "random")}
+    bad = [k for k, v in lists.items() if not isinstance(v, list) or not all(isinstance(t, str) for t in v)]
+    if bad:
+        return out + [f"missing or malformed {', '.join(bad)} outputs"]
+    if any(len(v) != SMOKE_ROWS for v in lists.values()):
+        return out + [f"base, zero and random must each hold outputs for {SMOKE_ROWS} prompts"]
+    return out + smoke_check(lists["base"], lists["zero"], lists["random"])
+
+
+def vllm_smoke(cfg: dict, rows: list[dict], tok, out: Path, model_config: dict, publish: Path | None = None) -> dict:
     """Start vLLM exactly as the eval does (LoRA on), generate for SMOKE_ROWS base prompts, then the same prompts
-    through a zero adapter and a small seeded random adapter, and check the outputs."""
+    through a zero adapter and a small seeded random adapter, and check the outputs. The report goes to
+    <out>/smoke.json and, when `publish` is given, to that file too (results/n21/smoke.json: the JSON only, never the
+    adapter folders), pass or fail."""
     import json
 
     out = Path(out)
@@ -260,5 +295,9 @@ def vllm_smoke(cfg: dict, rows: list[dict], tok, out: Path, model_config: dict) 
               "base": texts["base"], "zero": texts["smoke-zero"], "random": texts["smoke-random"],
               "random_seed": RANDOM_SEED, "random_b_std": RANDOM_B_STD, "wall_s": time.monotonic() - start,
               "engine_version": meta["engine_version"], "engine_args": meta["engine_args"]}
-    (out / "smoke.json").write_text(json.dumps(report, indent=2))
+    text = json.dumps(report, indent=2) + "\n"
+    (out / "smoke.json").write_text(text)
+    if publish is not None:
+        Path(publish).parent.mkdir(parents=True, exist_ok=True)
+        Path(publish).write_text(text)
     return report

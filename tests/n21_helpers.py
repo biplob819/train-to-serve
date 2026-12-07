@@ -70,10 +70,97 @@ def tiny_config(tmp: Path, model_dir: Path, **train_over) -> Path:
     cfg["simulated"] = True  # a random tiny model measures nothing
     cfg["model"].update({"name": str(model_dir), "revision": None, "dtype": "float32"})
     cfg["train"].update({"max_steps": 3, "micro_batch": 2, "grad_accum": 2, "device": "cpu", "fp16": False,
-                         "save_steps": 2, "probe_steps": 1, "warmup_steps": 1, "time_budget_s": 600,
+                         "save_steps": 2, "probe_from": 0, "probe_steps": 1, "recheck_step": 2, "warmup_steps": 1,
+                         "time_budget_s": 600,
                          "lr": 0.01, **train_over})
     cfg["data"] = {"val_size": 3}
     cfg["eval"] = {**cfg.get("eval", {}), "engine": "hf", "max_new_tokens": 12, "batch_size": 3}
     path = Path(tmp) / "tiny_n21.yaml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
     return path
+
+
+# ---------- a stand-in for vllm, the smoke fixture and the whole CPU pipeline (shared by the N2.1 tests) ----------
+
+SMOKE = {"n": 4, "problems": [], "base": ["SELECT 1;", "SELECT 2;", "SELECT 3;", "select 4;"],
+         "zero": ["SELECT 1;", "SELECT 2;", "SELECT 3;", "select 4;"],
+         "random": ["SELECT 1;", "xx", "SELECT 3;", "select 4;"], "random_seed": 0, "random_b_std": 0.02,
+         "wall_s": 61.5, "engine_version": "0.34.0", "engine_args": {"enable_lora": True}}
+
+
+class FakeVllm:
+    """Stands in for vllm: records the engine and sampling arguments and answers with a fixed completion."""
+
+    def __init__(self, answer=None):
+        """answer(prompt, lora_request) -> text; default a fixed completion."""
+        import types
+
+        self.engine_kwargs = None
+        self.calls = []  # (prompts, sampling params, lora request, use_tqdm)
+        fake = self
+
+        class LLM:
+            def __init__(self, **kwargs):
+                fake.engine_kwargs = kwargs
+
+            def generate(self, prompts, sampling_params, lora_request=None, use_tqdm=True):
+                fake.calls.append((prompts, sampling_params, lora_request, use_tqdm))
+
+                def one(prompt):
+                    text = answer(prompt, lora_request) if answer else "SELECT 1;\n"
+                    return types.SimpleNamespace(outputs=[types.SimpleNamespace(text=text, token_ids=[1, 2, 3],
+                                                                                finish_reason="stop")])
+                return [one(pr) for pr in prompts]
+
+        class SamplingParams:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+
+        class LoRARequest:
+            def __init__(self, name, int_id, path):
+                self.args = (name, int_id, path)
+
+        self.vllm = types.ModuleType("vllm")
+        self.vllm.LLM, self.vllm.SamplingParams, self.vllm.__version__ = LLM, SamplingParams, "0.0-fake"
+        self.lora = types.ModuleType("vllm.lora")
+        self.request = types.ModuleType("vllm.lora.request")
+        self.request.LoRARequest = LoRARequest
+
+
+def install_fake_vllm(monkeypatch, fake: FakeVllm) -> FakeVllm:
+    for name, mod in (("vllm", fake.vllm), ("vllm.lora", fake.lora), ("vllm.lora.request", fake.request)):
+        monkeypatch.setitem(__import__("sys").modules, name, mod)
+    return fake
+
+
+def working_lora(prompt, req) -> str:
+    """A fake engine whose LoRA path works: the random smoke adapter changes the output, the zero one does not."""
+    return "SELECT 2;" if req is not None and str(req.args[2]).endswith("random_adapter") else "SELECT 1;"
+
+
+def run_cpu_pipeline(tmp: Path) -> dict:
+    """The notebook's steps on CPU with the tiny model: prep, the vLLM smoke (fake engine, report published into the
+    results), run-a, run-b, four HF generation passes, score. Returns the paths."""
+    import pytest
+
+    from t2s import cli
+
+    tmp = Path(tmp)
+    config = str(tiny_config(tmp, build_tiny_hf_model(tmp / "model")))
+    data_dir, results, work = tmp / "data", tmp / "results" / "n21", tmp / "work"
+    reg = str(results / "registry.sqlite")
+    assert cli.main(["prep", "--source", str(FIXTURE), "--out", str(data_dir), "--val-size", "3"]) == 0
+    with pytest.MonkeyPatch.context() as mp:
+        install_fake_vllm(mp, FakeVllm(working_lora))
+        assert cli.main(["vllm-smoke", "--config", config, "--out", str(work / "smoke"),
+                         "--publish", str(results / "smoke.json")]) == 0
+    for label in ("run-a", "run-b"):
+        assert cli.main(["train", "--config", config, "--data", str(data_dir), "--label", label,
+                         "--out", str(work / label), "--checkpoints", str(work / f"{label}-ckpt"),
+                         "--results", str(results), "--registry", reg]) == 0
+    assert cli.main(["generate", "--config", config, "--data", str(data_dir), "--results", str(results),
+                     "--engine", "hf", "--pass", "base", "--pass", "base-chat:chat",
+                     "--pass", f"run-a={work / 'run-a' / 'adapter'}", "--pass", f"run-b={work / 'run-b' / 'adapter'}"]) == 0
+    assert cli.main(["score", "--config", config, "--data", str(data_dir), "--results", str(results),
+                     "--registry", reg]) == 0
+    return {"tmp": tmp, "results": results, "config": config, "data": data_dir, "reg": reg, "work": work}

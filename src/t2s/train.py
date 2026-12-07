@@ -6,8 +6,8 @@ pinned revision (N2.1: Qwen2.5-1.5B-Instruct on a T4) with its dtype and attenti
 
 N2.1 on a T4: frozen float16 base, LoRA weights in float32 (fp16 mixed precision's grad scaler refuses float16
 gradients), sdpa attention (no FlashAttention-2 on sm75), non-reentrant gradient checkpointing, seeded before the
-LoRA init. Guards stop a run on a non-finite loss, or after the probe steps when the projected run would overrun
-its time budget.
+LoRA init. Guards stop a run on a non-finite loss (the memory probe's included, before step 1), or when the run,
+projected from the probe steps (warm-up left out) and again at a later step, would overrun its time budget.
 """
 
 from __future__ import annotations
@@ -203,6 +203,10 @@ def memory_probe(model, examples: list[dict], pad_id: int, micro_batch: int, fp1
     model.train()
     with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=fp16 and cuda):
         loss = model(**batch).loss
+    if not bool(torch.isfinite(loss.detach()).all()):
+        model.zero_grad(set_to_none=True)
+        raise NonFiniteLoss(f"memory probe: loss {float(loss.detach())} on the longest micro-batch before step 1 "
+                            "(fp16 overflow?)")
     loss.backward()
     model.zero_grad(set_to_none=True)
     peak = torch.cuda.max_memory_allocated() / 2**20 if cuda else None
@@ -288,25 +292,46 @@ class LossGuard(_callback_base()):
 
 
 class BudgetGuard(_callback_base()):
-    """After `probe_steps`, project the whole run from the time so far; stop if it would overrun `budget_s`."""
+    """Stop a run that would overrun `budget_s`. At `probe_steps` the run is projected as the time so far plus the
+    remaining steps at the rate measured from `probe_from` to `probe_steps`, so warm-up (the first steps' compile and
+    allocator work) does not inflate it. At `recheck_step` it is projected again at the rate from `probe_from`."""
 
     def __init__(self, max_steps: int, probe_steps: int, budget_s: float | None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, probe_from: int = 0, recheck_step: int | None = None):
+        if not 0 <= probe_from < probe_steps:
+            raise ValueError(f"probe_from {probe_from} must be below probe_steps {probe_steps}")
         self.max_steps, self.probe_steps, self.budget_s, self.clock = max_steps, probe_steps, budget_s, clock
+        self.probe_from, self.recheck_step = probe_from, recheck_step
         self.start = 0.0
+        self.t_from: float | None = None
         self.projected_s: float | None = None
+        self.projected_s_recheck: float | None = None
 
     def on_train_begin(self, args, state, control, **kwargs):
         self.start = self.clock()
+        if self.probe_from == 0:
+            self.t_from = self.start
+
+    def _project(self, step: int) -> float:
+        now = self.clock()
+        rate = (now - self.t_from) / (step - self.probe_from)
+        return (now - self.start) + rate * (self.max_steps - step)
+
+    def _check(self, projected: float, step: int) -> None:
+        if self.budget_s is not None and projected > self.budget_s:
+            raise BudgetExceeded(f"projected {projected:.0f} s for {self.max_steps} steps at step {step} (rate from "
+                                 f"step {self.probe_from}); the budget is {self.budget_s:.0f} s")
 
     def on_step_end(self, args, state, control, **kwargs):
-        if state.global_step != self.probe_steps:
-            return
-        elapsed = self.clock() - self.start
-        self.projected_s = elapsed / self.probe_steps * self.max_steps
-        if self.budget_s is not None and self.projected_s > self.budget_s:
-            raise BudgetExceeded(f"projected {self.projected_s:.0f} s for {self.max_steps} steps after "
-                                 f"{self.probe_steps} probe steps; the budget is {self.budget_s:.0f} s")
+        step = state.global_step
+        if step == self.probe_from and self.probe_from > 0:
+            self.t_from = self.clock()
+        elif step == self.probe_steps and self.t_from is not None:
+            self.projected_s = self._project(step)
+            self._check(self.projected_s, step)
+        elif step == self.recheck_step and self.t_from is not None and step > self.probe_steps:
+            self.projected_s_recheck = self._project(step)
+            self._check(self.projected_s_recheck, step)
 
 
 def require_device(cfg: dict) -> None:
@@ -403,7 +428,8 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry, chec
                                     samples_per_s=state.global_step * per_step / wall if wall > 0 else None,
                                     mem_alloc_mb_per_gpu=mem)
 
-    budget = BudgetGuard(int(t["max_steps"]), probe_steps or 1, t.get("time_budget_s"))
+    budget = BudgetGuard(int(t["max_steps"]), probe_steps or 1, t.get("time_budget_s"),
+                         probe_from=int(t.get("probe_from", 0)), recheck_step=t.get("recheck_step"))
     args = TrainingArguments(**training_kwargs(cfg, Path(checkpoints) if checkpoints else out_dir / "checkpoints"))
     trainer = Trainer(model=model, args=args, train_dataset=examples, data_collator=collator,
                       callbacks=[LossGuard(), ToRegistry(), budget])
@@ -430,7 +456,8 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry, chec
         "tokens_per_s": collator.tokens / wall, "tokens_per_s_counts": "non-pad input tokens",
         "label_tokens_per_s": collator.label_tokens / wall,
         "samples_per_s": steps * per_step / wall, "steady_tokens_per_s": steady, "probe_steps": probe_steps,
-        "projected_s_at_probe": budget.projected_s, "memory_probe": probe,
+        "projected_s_at_probe": budget.projected_s, "projected_s_at_recheck": budget.projected_s_recheck,
+        "probe_from": budget.probe_from, "recheck_step": budget.recheck_step, "memory_probe": probe,
         "peak_mem_alloc_mb": torch.cuda.max_memory_allocated() / 2**20 if cuda else None,
         "peak_mem_reserved_mb": torch.cuda.max_memory_reserved() / 2**20 if cuda else None,
         "gpu_name": torch.cuda.get_device_name(0) if cuda else "cpu",

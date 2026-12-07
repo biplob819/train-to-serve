@@ -2,7 +2,9 @@
 (no absolute or `..` paths, no symlinks, no oversize content, one expected layout, no weights), extracted into a fresh
 temp folder (nothing from it is ever run), validated against what the TS-02 contract test and the report read, and only
 then copied to results/n21, never over an existing run. A failed run lands labelled partial. The tool never commits,
-changes the catalog or pushes. The fixtures are made up: a tiny CPU pipeline run dressed as a measured Kaggle run."""
+changes the catalog or pushes. The fixtures are made up: a tiny CPU pipeline run dressed as a measured Kaggle run.
+Review 2: the smoke report is inside the zip (no separate --smoke file), setup and the smoke are failable steps, and
+the prereg's sha256 (session, summary) and last commit (LANDING.json) are checked and recorded."""
 import copy
 import hashlib
 import json
@@ -20,17 +22,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from n21_helpers import FIXTURE, build_tiny_hf_model, tiny_config
+from n21_helpers import SMOKE, run_cpu_pipeline
 
 from t2s import baseline, cli, gpu, guards, land
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = "t2s-n21-v1"
+TAG = "t2s-n21-v2"
 GPUS = ["Tesla T4, 535.129.03, 15360 MiB", "Tesla T4, 535.129.03, 15360 MiB"]
-SMOKE = {"n": 4, "problems": [], "base": ["SELECT 1;", "SELECT 2;", "SELECT 3;", "select 4;"],
-         "zero": ["SELECT 1;", "SELECT 2;", "SELECT 3;", "select 4;"],
-         "random": ["SELECT 1;", "xx", "SELECT 3;", "select 4;"], "random_seed": 0, "random_b_std": 0.02,
-         "wall_s": 61.5, "engine_version": "0.32.0", "engine_args": {"enable_lora": True}}
 
 
 # ---------- fixtures: a git repo with the tag, and a CPU pipeline run dressed as a measured Kaggle run ----------
@@ -45,7 +43,7 @@ def _git(repo: Path, *args: str) -> str:
 
 @pytest.fixture(scope="module")
 def repo(tmp_path_factory):
-    """A small repo with the files the tool reads, committed and tagged t2s-n21-v1."""
+    """A small repo with the files the tool reads, committed and tagged t2s-n21-v2."""
     r = tmp_path_factory.mktemp("repo")
     for rel in ("configs/train/lora_1gpu.yaml", "configs/task.yaml", "docs/prereg.md",
                 "docs/graph/catalog.tsv", "docs/compute-log.md", "harness/gates.tsv",
@@ -62,20 +60,7 @@ def repo(tmp_path_factory):
 @pytest.fixture(scope="module")
 def built(tmp_path_factory, repo):
     """(results folder, Expect, session, run ids): the tiny CPU pipeline, made to look like the measured run."""
-    tmp = tmp_path_factory.mktemp("n21land")
-    config = str(tiny_config(tmp, build_tiny_hf_model(tmp / "model")))
-    data_dir, results, work = tmp / "data", tmp / "results" / "n21", tmp / "work"
-    reg = str(results / "registry.sqlite")
-    assert cli.main(["prep", "--source", str(FIXTURE), "--out", str(data_dir), "--val-size", "3"]) == 0
-    for label in ("run-a", "run-b"):
-        assert cli.main(["train", "--config", config, "--data", str(data_dir), "--label", label,
-                         "--out", str(work / label), "--checkpoints", str(work / f"{label}-ckpt"),
-                         "--results", str(results), "--registry", reg]) == 0
-    assert cli.main(["generate", "--config", config, "--data", str(data_dir), "--results", str(results),
-                     "--engine", "hf", "--pass", "base", "--pass", "base-chat:chat",
-                     "--pass", f"run-a={work / 'run-a' / 'adapter'}", "--pass", f"run-b={work / 'run-b' / 'adapter'}"]) == 0
-    assert cli.main(["score", "--config", config, "--data", str(data_dir), "--results", str(results),
-                     "--registry", reg]) == 0
+    results = run_cpu_pipeline(tmp_path_factory.mktemp("n21land"))["results"]
     expect = land.expectations(repo, TAG)
     commit = expect.tag_commit
     # Dress it as the Kaggle run: measured, T4, the tag's commit.
@@ -108,8 +93,9 @@ def built(tmp_path_factory, repo):
                "driver_cuda": 12.2, "gpus": GPUS, "cuda_visible_devices": "0", "kernel_python": "3.12.12",
                "kernel_packages": {"torch": "2.8.0", "transformers": "4.57.1", "peft": "0.17.1", "accelerate": "1.10.1",
                                    "datasets": "4.0.0"}, "sqlite": "3.45.1", "vllm": "0.32.0 2.9.0 12.9",
-               "cpu": "4 vCPU, x86_64", "steps_min": {"setup": 9.5, "prep": 4.0, "train-run-a": 52.0,
+               "cpu": "4 vCPU, x86_64", "steps_min": {"setup": 9.5, "vllm-smoke": 4.0, "prep": 4.0, "train-run-a": 52.0,
                                                       "train-run-b": 51.5, "generate": 14.0, "score": 5.0},
+               "prereg_sha256": expect.prereg_sha256,
                "failed_step": None, "error": None, "error_tail": None, "session_hours": 2.91,
                "finished_at": "2026-12-08T03:41:07Z"}
     (results / "session.json").write_text(json.dumps(session, indent=2))
@@ -191,6 +177,8 @@ def test_a_valid_zip_passes_and_lands_in_results_n21(built, fresh_repo, tmp_path
     assert info["status"] == "full" and info["failed_step"] is None
     assert info["zip_sha256"] == hashlib.sha256(zp.read_bytes()).hexdigest() and info["zip_name"] == "n21_results.zip"
     assert info["tag"] == TAG and info["tag_commit"] == expect.tag_commit and info["prereg_sha256"] == expect.prereg_sha256
+    assert info["prereg_commit"] == expect.prereg_commit and len(info["prereg_commit"]) == 40
+    assert info["smoke"] == "checked" and (landed / "smoke.json").read_bytes() == (results / "smoke.json").read_bytes()
     assert info["run_ids"] == runs and info["gpus"] == GPUS and info["driver"] == "535.129.03"
     assert set(info["adapter_sha256"]) == {"run-a", "run-b"} and all(len(v) == 64 for v in info["adapter_sha256"].values())
     assert str(tmp_path) not in json.dumps(info), "no local path goes into the committed landing record"
@@ -277,6 +265,65 @@ def test_a_failed_run_still_lands_labelled_partial(built, fresh_repo, tmp_path, 
     assert "partial" in out.log_row.lower() and step in out.log_row
     commit = next(c for c in out.next_commands if c.startswith("git commit"))
     assert step in commit and "partial" in commit and not any("push" in c for c in out.next_commands)
+
+
+def _setup_failed_zip(results: Path, tmp: Path, **session_over) -> Path:
+    """What the notebook's own fallback writes when setup fails: session.json and the freezes, nothing else."""
+    work = tmp / "setup-failed"
+    work.mkdir()
+    session = json.loads((results / "session.json").read_text())
+    session.update({"failed_step": "setup", "error": "RuntimeError: step setup failed (exit 1) after 2.0 min",
+                    "error_tail": ["ERROR: No matching distribution found for vllm==0.34.0"], "gpus": [],
+                    "driver_cuda": None, "kernel_packages": {}, "vllm": "", "steps_min": {"setup": 2.0},
+                    **session_over})
+    (work / "session.json").write_text(json.dumps(session))
+    (work / "pip-freeze.txt").write_text("torch==2.8.0\n")
+    return zip_tree(work, tmp / "setup.zip")
+
+
+def test_a_setup_failure_lands_partial_with_provenance_only(built, fresh_repo, tmp_path):
+    results, expect, *_ = built
+    out = land_into(_setup_failed_zip(results, tmp_path), fresh_repo, expect)
+    assert out.status == "partial" and out.problems == [] and out.landed, out.problems
+    assert json.loads((fresh_repo / "results/n21/LANDING.json").read_text())["failed_step"] == "setup"
+    assert "no GPU recorded" in out.log_row and "setup" in out.log_row
+
+
+@pytest.mark.parametrize("change, needle", [({"commit": "0" * 40}, "commit"), ({"prereg_sha256": "0" * 64}, "prereg"),
+                                            ({"prereg_sha256": None}, "prereg"), ({"error": ""}, "error")])
+def test_a_setup_failure_still_needs_its_provenance(built, fresh_repo, tmp_path, change, needle):
+    results, expect, *_ = built
+    out = land_into(_setup_failed_zip(results, tmp_path, **change), fresh_repo, expect)
+    assert not out.landed and any(needle in p for p in out.problems), out.problems
+
+
+def test_a_smoke_failure_lands_partial_with_the_smoke_report_as_its_evidence(built, fresh_repo, tmp_path):
+    results, expect, *_ = built
+    work = tmp_path / "smoke-failed"
+    work.mkdir()
+    for rel in ("session.json", "pip-freeze.txt", "pip-freeze-vllm.txt"):
+        shutil.copy(results / rel, work / rel)
+    edit_json(work / "session.json", failed_step="vllm-smoke", error="RuntimeError: step vllm-smoke failed (exit 1)")
+    bad = {**SMOKE, "random": SMOKE["base"], "problems": ["the random adapter changed no output"]}
+    (work / "smoke.json").write_text(json.dumps(bad))
+    out = land_into(zip_tree(work, tmp_path / "s.zip"), fresh_repo, expect)
+    assert out.status == "partial" and out.landed and out.problems == [], out.problems
+    assert any("random adapter" in n for n in out.notes), out.notes
+    assert json.loads((fresh_repo / "results/n21/smoke.json").read_text()) == bad
+    assert json.loads((fresh_repo / "results/n21/LANDING.json").read_text())["smoke"] == "failed"
+
+
+@pytest.mark.parametrize("step", ["prep", "train-run-a", "generate"])
+def test_a_run_that_failed_after_its_smoke_must_carry_a_passing_smoke_report(built, fresh_repo, tmp_path, step):
+    results, expect, *_ = built
+    work = tree_copy(results, tmp_path / "p")
+    edit_json(work / "session.json", failed_step=step, error="boom")
+    (work / "smoke.json").unlink()
+    out = land_into(zip_tree(work, tmp_path / "a.zip"), fresh_repo, expect)
+    assert not out.landed and any("missing smoke.json" in p for p in out.problems), out.problems
+    (work / "smoke.json").write_text(json.dumps({**SMOKE, "zero": ["x", "y", "z", "w"]}))
+    out = land_into(zip_tree(work, tmp_path / "b.zip"), fresh_repo, expect)
+    assert not out.landed and any("zero adapter" in p for p in out.problems), out.problems
 
 
 @pytest.mark.parametrize("change, needle", [
@@ -610,6 +657,12 @@ MUTATIONS = {
     "tag": (_session(tag="t2s-n21-v0"), "session tag"),
     "commit": (_session(commit="1" * 40), "session commit"),
     "commit-missing": (_session(commit=KeyError), "session commit"),
+    "session-prereg": (_session(prereg_sha256="0" * 64), "session prereg_sha256"),
+    "session-prereg-missing": (_session(prereg_sha256=KeyError), "session prereg_sha256"),
+    "summary-prereg": (_summary(prereg_sha256="0" * 64), "summary prereg_sha256"),
+    "smoke-missing": (_unlink("smoke.json"), "missing smoke.json"),
+    "smoke-bad": (lambda w: (w / "smoke.json").write_text(json.dumps({**SMOKE, "random": SMOKE["base"]})),
+                  "random adapter"),
     "failed-step-key": (_session(failed_step=KeyError), "failed_step"),
     "gpu-not-t4": (_bad_gpu("Tesla P100-PCIE-16GB, 535.129.03, 16384 MiB"), "T4"),
     "gpu-no-driver": (_bad_gpu("Tesla T4"), "driver"),
@@ -816,63 +869,12 @@ def test_smoke_results_are_rechecked_not_trusted(smoke, needle):
         assert any(needle in p for p in problems), problems
 
 
-def test_a_smoke_file_is_validated_and_landed_next_to_the_results(built, fresh_repo, tmp_path):
-    results, expect, *_ = built
-    zp = zip_tree(results, tmp_path / "z.zip")
-    sm = tmp_path / "smoke.json"
-    sm.write_text(json.dumps(SMOKE))
-    out = land_into(zp, fresh_repo, expect, smoke_path=sm)
-    assert out.landed and out.problems == []
-    assert json.loads((fresh_repo / "results/n21/smoke.json").read_text()) == SMOKE
-    assert json.loads((fresh_repo / "results/n21/LANDING.json").read_text())["smoke"] == "checked"
-    assert not any("smoke" in w for w in out.warnings)
-
-
-def test_a_bad_smoke_file_blocks_landing(built, fresh_repo, tmp_path):
-    results, expect, *_ = built
-    zp = zip_tree(results, tmp_path / "z.zip")
-    sm = tmp_path / "smoke.json"
-    sm.write_text(json.dumps(_smoke(zero=["x", "y", "z", "w"])))
-    out = land_into(zp, fresh_repo, expect, smoke_path=sm)
-    assert not out.landed and any("zero adapter" in p for p in out.problems)
-    sm.write_text("{nope")
-    assert not land_into(zp, fresh_repo, expect, smoke_path=sm).landed
-    sm.write_text(json.dumps(SMOKE) + " " * 2_000_000)
-    assert not land_into(zp, fresh_repo, expect, smoke_path=sm).landed, "oversize smoke file"
-    assert not land_into(zp, fresh_repo, expect, smoke_path=tmp_path / "nope.json").landed
-    sm.write_text('{"n": NaN}')
-    out = land_into(zp, fresh_repo, expect, smoke_path=sm)
-    assert not out.landed and any("not valid JSON" in p for p in out.problems), out.problems
-    sm.write_text(json.dumps(SMOKE))  # a good file, reached through a symlink
-    link = tmp_path / "link.json"
-    link.symlink_to(sm)
-    out = land_into(zp, fresh_repo, expect, smoke_path=link)
-    assert not out.landed and any("not a regular file" in p for p in out.problems), "a symlink is not followed"
-    assert land_into(zp, fresh_repo, expect, smoke_path=sm).landed, "the same file, not through a link, lands"
-    shutil.rmtree(fresh_repo / "results" / "n21")
-
-
-def test_the_smoke_in_the_zip_is_checked_too_and_a_missing_smoke_is_a_loud_warning(built, fresh_repo, tmp_path):
-    results, expect, *_ = built
-    out = land_into(zip_tree(results, tmp_path / "z.zip"), fresh_repo, expect)
-    assert out.landed and any("smoke" in w and "not checked" in w for w in out.warnings)
-    assert "WARNING" in land.format_outcome(out) and "--smoke" in land.format_outcome(out)
-    assert json.loads((fresh_repo / "results/n21/LANDING.json").read_text())["smoke"] == "not supplied"
-    other = fresh_repo.parent / "repo2"
-    shutil.copytree(fresh_repo, other)
-    shutil.rmtree(other / "results" / "n21")
-    out = land_into(zip_tree(results, tmp_path / "s.zip", extra=[("n21/smoke.json", json.dumps(_smoke(random=SMOKE["base"])).encode())]),
-                    other, expect)
-    assert not out.landed and any("random adapter" in p for p in out.problems), out.problems
-    shutil.rmtree(other / "results" / "n21", ignore_errors=True)
-    out = land_into(zip_tree(results, tmp_path / "s2.zip", extra=[("n21/smoke.json", json.dumps(SMOKE).encode())]), other, expect)
-    assert out.landed and json.loads((other / "results/n21/LANDING.json").read_text())["smoke"] == "checked"
-
-
-def test_require_smoke_turns_the_warning_into_a_problem(built, fresh_repo, tmp_path):
-    results, expect, *_ = built
-    out = land_into(zip_tree(results, tmp_path / "z.zip"), fresh_repo, expect, require_smoke=True)
-    assert not out.landed and any("smoke" in p for p in out.problems)
+def test_there_is_no_separate_smoke_file_any_more():
+    """Review 2: the smoke report travels inside the zip; a second, unhashed input is not accepted."""
+    with pytest.raises(TypeError):
+        land.land(Path("z.zip"), ROOT, smoke_path=Path("s.json"))
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["land", "z.zip", "--require-smoke"])
 
 
 # ---------- what the tool expects, from the repo at the tag ----------
@@ -887,6 +889,7 @@ def test_expectations_come_from_the_repo_and_the_tag(repo):
     assert e.data_hash == json.loads((repo / "results/data/gretel_manifest.json").read_text())["data_hash"]
     assert e.prereg_sha256 == hashlib.sha256((repo / "docs/prereg.md").read_bytes()).hexdigest() == e.prereg_now_sha256
     assert len(e.config_hash) == 64
+    assert e.prereg_commit == _git(repo, "rev-list", "-n1", TAG, "--", "docs/prereg.md") == e.tag_commit
 
 
 def test_the_real_repo_matches_what_the_notebook_pins():
@@ -966,18 +969,16 @@ def test_the_cli_exit_codes_and_refusal_output(built, fresh_repo, tmp_path, monk
     assert "already" in capsys.readouterr().out
 
 
-def test_the_cli_takes_smoke_tag_and_results_options(built, fresh_repo, tmp_path, monkeypatch, capsys):
+def test_the_cli_takes_the_tag_option_and_defaults_to_v2(built, fresh_repo, tmp_path, monkeypatch, capsys):
     results, expect, *_ = built
-    seen = {}
-    monkeypatch.setattr(land, "expectations", lambda repo_dir, tag: seen.setdefault("tag", tag) and expect)
-    sm = tmp_path / "smoke.json"
-    sm.write_text(json.dumps(SMOKE))
+    seen = []
+    monkeypatch.setattr(land, "expectations", lambda repo_dir, tag: seen.append(tag) or expect)
     zp = zip_tree(results, tmp_path / "z.zip")
-    assert cli.main(["land", str(zp), "--repo", str(fresh_repo), "--smoke", str(sm), "--tag", "t2s-n21-v2"]) == 0
-    assert seen["tag"] == "t2s-n21-v2" and (fresh_repo / "results/n21/smoke.json").is_file()
+    assert cli.main(["land", str(zp), "--repo", str(fresh_repo), "--tag", "t2s-n21-v3"]) == 0
+    assert seen == ["t2s-n21-v3"] and (fresh_repo / "results/n21/smoke.json").is_file()
     assert "WARNING" not in capsys.readouterr().out
     shutil.rmtree(fresh_repo / "results/n21")
-    assert cli.main(["land", str(zp), "--repo", str(fresh_repo), "--require-smoke"]) == 1
+    assert cli.main(["land", str(zp), "--repo", str(fresh_repo)]) == 0 and seen[-1] == "t2s-n21-v2"
 
 
 def test_a_refusal_inside_expectations_is_a_printed_refusal_not_a_traceback(built, fresh_repo, tmp_path, capsys):
@@ -989,13 +990,10 @@ def test_a_refusal_inside_expectations_is_a_printed_refusal_not_a_traceback(buil
 
 def test_make_land_runs_the_command_with_the_zip():
     mk = (ROOT / "Makefile").read_text()
-    assert "\nland:" in mk and "python -m t2s land" in mk and "$(ZIP)" in mk and "$(SMOKE)" in mk
-    out = subprocess.run(["make", "-n", "land", "ZIP=/x/n21_results.zip", "SMOKE=/x/smoke.json"], cwd=ROOT,
+    assert "\nland:" in mk and "python -m t2s land" in mk and "$(ZIP)" in mk and "SMOKE" not in mk
+    out = subprocess.run(["make", "-n", "land", "ZIP=/x/n21_results.zip"], cwd=ROOT,
                          capture_output=True, text=True, check=True).stdout
-    assert "-m t2s land" in out and "/x/n21_results.zip" in out and "--smoke" in out and "/x/smoke.json" in out
-    no_smoke = subprocess.run(["make", "-n", "land", "ZIP=/x/z.zip"], cwd=ROOT, capture_output=True, text=True,
-                              check=True).stdout
-    assert "--smoke" not in no_smoke
+    assert "-m t2s land" in out and "/x/n21_results.zip" in out and "--smoke" not in out
     fail = subprocess.run(["make", "land"], cwd=ROOT, capture_output=True, text=True, check=False)  # stops before uv
     assert fail.returncode != 0 and "usage: make land ZIP=" in fail.stdout + fail.stderr
 
@@ -1059,28 +1057,11 @@ def test_a_regular_file_at_results_n21_is_refused(built, fresh_repo, tmp_path):
     assert not out.landed and (fresh_repo / "results" / "n21").read_text() == "not a folder"
 
 
-def test_a_smoke_in_the_zip_and_one_supplied_are_both_checked_and_the_zips_is_kept(built, fresh_repo, tmp_path):
-    results, expect, *_ = built
-    in_zip = _smoke(wall_s=1.0)
-    supplied = _smoke(wall_s=2.0)
-    sm = tmp_path / "smoke.json"
-    sm.write_text(json.dumps(supplied))
-    zp = zip_tree(results, tmp_path / "z.zip", extra=[("n21/smoke.json", json.dumps(in_zip).encode())])
-    out = land_into(zp, fresh_repo, expect, smoke_path=sm)
-    assert out.landed and json.loads((fresh_repo / "results/n21/smoke.json").read_text()) == in_zip
-    other = tmp_path / "r2"
-    shutil.copytree(fresh_repo, other)
-    shutil.rmtree(other / "results" / "n21")
-    sm.write_text(json.dumps(_smoke(zero=["a", "b", "c", "d"])))
-    out = land_into(zp, other, expect, smoke_path=sm)
-    assert not out.landed and any("zero adapter" in p for p in out.problems), "a bad supplied smoke blocks even with a good one in the zip"
-
-
 SHAPES = ["[]", "null", '"x"', "{}", "123", "[" * 200_000, '{"a": NaN}']
 JSON_FILES = ["summary.json", "gold.json", "promotion.json", "repeatability.json", "quality.jsonl", "session.json",
               "runs/run-a/train_summary.json", "runs/run-b/train_metrics.jsonl", "runs/run-a/gpu_samples.jsonl",
               "eval/base/meta.json", "eval/run-a/generations.jsonl", "eval/run-b/predictions.jsonl", "eval/base-chat/scores.json",
-              "eval/gpu_samples.jsonl"]
+              "eval/gpu_samples.jsonl", "smoke.json"]
 
 
 @pytest.mark.parametrize("shape", SHAPES)

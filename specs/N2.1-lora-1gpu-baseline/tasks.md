@@ -9,3 +9,4 @@
 7. Decisions (D-9), changelog `[N2.1]`, RUN-STATE, TS-02 proof cell (row stays `building`).
 8. `node_converge.py N2.1`; commit locally. Then the pre-run review (L-9), the tag, the owner's Run All, results committed, verifier.
 9. Results-landing tool `t2s land` (D-10) for the owner's Kaggle zip: tests first with made-up fixture zips, mutation checks, `make land`. Never commits, never changes catalog status, never pushes.
+10. Pre-run review 2 fixes for tag `t2s-n21-v2` (tests first, tests/test_n21_review2.py): budgets and the warm-up-free budget guard, a record and a zip for every failed step, per-pass generation writes, the smoke report inside the results, the contract test failing on a committed failed run, per-row `pred_error`, validity budgets, end-state float rounding, prereg provenance, eval passes tied to their adapters, single-key mutation checks, the owner's D-11. No tag, no push.

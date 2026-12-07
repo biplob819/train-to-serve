@@ -31,11 +31,13 @@ train:
   gradient_checkpointing: true  # non-reentrant; keeps peak memory well under the T4's 15 GB
   save_steps: 250  # checkpoints outside git (/kaggle/working/checkpoints)
   memory_probe: true  # one forward/backward on the longest micro-batch before step 1 (t2s.train.memory_probe)
-  probe_steps: 20
-  time_budget_s: 5400  # 90 min: after the probe steps, a run projected to take longer stops (t2s.train.BudgetGuard)
+  probe_from: 5  # the projection's rate is measured from step 5 to step 25, so warm-up does not inflate it
+  probe_steps: 25  # at step 25: time so far plus the remaining steps at that rate (t2s.train.BudgetGuard)
+  recheck_step: 200  # projected again at step 200, at the rate from step 5
+  time_budget_s: 5400  # 90 min of training loop; the notebook's step budget is 140 min (load, tokenising, saves)
 eval:
-  engine: vllm  # D-9; `hf` is the fallback
+  engine: vllm  # D-9; `hf` is the CPU-tested path only, never used on Kaggle
   max_model_len: 1024  # longest held-out prompt is 422 tokens, plus 256 new
   gpu_memory_utilization: 0.85
-  batch_size: 32  # HF fallback only
+  batch_size: 32  # the HF engine only (CPU tests)
   seed: 0

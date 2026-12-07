@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from n21_helpers import FIXTURE, build_tiny_hf_model, tiny_config
+from n21_helpers import run_cpu_pipeline
 
 from t2s import baseline, cli, generate, guards, train
 from t2s.data import Prepared
@@ -59,23 +59,12 @@ def test_each_kind_of_unfilled_prereg_slot_refuses_a_measured_run(tmp_path, name
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp("keys")
-    config = str(tiny_config(tmp, build_tiny_hf_model(tmp / "model")))
-    data_dir, out, work = tmp / "data", tmp / "results" / "n21", tmp / "work"
-    reg = str(out / "registry.sqlite")
-    assert cli.main(["prep", "--source", str(FIXTURE), "--out", str(data_dir), "--val-size", "3"]) == 0
-    for label in ("run-a", "run-b"):
-        assert cli.main(["train", "--config", config, "--data", str(data_dir), "--label", label,
-                         "--out", str(work / label), "--checkpoints", str(work / f"{label}-ckpt"),
-                         "--results", str(out), "--registry", reg]) == 0
-    assert cli.main(["generate", "--config", config, "--data", str(data_dir), "--results", str(out), "--engine", "hf",
-                     "--pass", "base", "--pass", "base-chat:chat", "--pass", f"run-a={work / 'run-a' / 'adapter'}",
-                     "--pass", f"run-b={work / 'run-b' / 'adapter'}"]) == 0
-    assert cli.main(["score", "--config", config, "--data", str(data_dir), "--results", str(out), "--registry", reg]) == 0
-    return out, config, data_dir, reg
+    run = run_cpu_pipeline(tmp_path_factory.mktemp("keys"))
+    return run["results"], run["config"], run["data"], run["reg"]
 
 
-REQUIRED = (["summary.json", "gold.json", "promotion.json", "repeatability.json", "quality.jsonl", "registry.sqlite"]
+REQUIRED = (["summary.json", "gold.json", "promotion.json", "repeatability.json", "quality.jsonl", "registry.sqlite",
+             "smoke.json"]
             + [f"eval/{lab}/{f}" for lab in ("base", "base-chat", "run-a", "run-b")
                for f in ("generations.jsonl", "meta.json", "predictions.jsonl", "scores.json")]
             + [f"runs/{lab}/{f}" for lab in ("run-a", "run-b")

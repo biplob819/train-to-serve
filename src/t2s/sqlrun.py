@@ -5,11 +5,17 @@ Model output is untrusted. It may read and write the row's own in-memory databas
   no pragmas, no temp schema, no virtual tables, no load_extension or other file functions;
 - the attached-database limit is 0, as a second wall against ATTACH;
 - time: a wall-clock deadline per database (progress handler plus a timer that calls interrupt()) and a budget of
-  SQLite VM steps; one VM step is kept cheap by capping values at 100 KB and LIKE/GLOB patterns at 1,000 bytes;
+  SQLite VM steps; one VM step is kept cheap by capping values at 100 KB and LIKE/GLOB patterns at 1,000 bytes.
+  The validity check (`compile_check`) gives each statement's compile, and each run of an earlier statement, its own
+  fresh budget (`Sandbox.rearm`), so no compile depends on wall-clock time another statement used (N2.1 review 2);
 - memory: at most MAX_PAGES database pages, temp storage in memory, a process-wide SQLite heap limit, and caps on
   the rows and bytes fetched from any statement.
 The pragmas that set these limits run before the authorizer is installed, and the authorizer then refuses every
 pragma, so predicted SQL cannot undo them.
+
+Every failure is classified (`classify`, the per-row `pred_error` of N2.1): `timeout` (the wall-clock deadline),
+`limit` (the VM step budget, pages, heap, value length, LIKE pattern, rows or bytes fetched) or `error` (anything
+else: syntax, a missing table or column, a denied action, a constraint).
 """
 
 from __future__ import annotations
@@ -28,6 +34,10 @@ HEAP_LIMIT = 128 * 2**20  # bytes; process-wide (sqlite3_hard_heap_limit64), set
 MAX_ROWS = 50_000  # fetched from any one statement
 MAX_FETCH_BYTES = 16 * 2**20  # fetched from any one statement
 _PROGRESS_EVERY = 100  # VM instructions between progress-handler calls
+PRED_ERRORS = ("none", "error", "timeout", "limit")  # how a run or a compile check ended
+# SQLite messages for a resource cap (pages, heap, value length, LIKE pattern) and t2s's own fetch cap.
+LIMIT_MESSAGES = ("database or disk is full", "out of memory", "string or blob too big", "too complex",
+                  "result too large")
 
 _FENCE = re.compile(r"^\s*```[A-Za-z]*\s*|\s*```\s*$")
 _ALLOWED = {
@@ -43,7 +53,12 @@ _STATE_PRAGMAS = {"table_xinfo", "index_list", "index_xinfo", "foreign_key_list"
 
 
 class SqlError(Exception):
-    """The SQL did not run (syntax, missing table, denied action, a limit hit, ...)."""
+    """The SQL did not run (syntax, missing table, denied action, a limit hit, ...). `kind` is `error`, `timeout`
+    or `limit` (see classify)."""
+
+    def __init__(self, message: str, kind: str = "error"):
+        super().__init__(message)
+        self.kind = kind
 
 
 class Sandbox(sqlite3.Connection):
@@ -52,7 +67,21 @@ class Sandbox(sqlite3.Connection):
     trusted = False
     deadline = 0.0
     steps = 0
+    stop_reason: str | None = None  # "timeout" or "limit" once the progress handler or the timer stopped a statement
     timer: threading.Timer | None = None
+    generation = 0  # which budget a timer belongs to: a stale timer never interrupts a rearmed connection
+
+    def rearm(self, wall_seconds: float | None = None) -> None:
+        """A fresh budget from now: the deadline, the VM step count and the interrupt timer all start again."""
+        wall = WALL_SECONDS if wall_seconds is None else wall_seconds
+        if self.timer is not None:
+            self.timer.cancel()
+        self.generation += 1
+        self.steps, self.stop_reason = 0, None
+        self.deadline = time.monotonic() + wall
+        self.timer = threading.Timer(wall, _interrupt, (self, self.generation))
+        self.timer.daemon = True
+        self.timer.start()
 
     def close(self) -> None:
         if self.timer is not None:
@@ -76,7 +105,7 @@ def _authorizer(con: Sandbox):
     return check
 
 
-def connect(wall_seconds: float = WALL_SECONDS) -> Sandbox:
+def connect(wall_seconds: float | None = None) -> Sandbox:
     con = sqlite3.connect(":memory:", isolation_level=None, factory=Sandbox, check_same_thread=False)
     for pragma in (f"hard_heap_limit = {HEAP_LIMIT}", f"max_page_count = {MAX_PAGES}", "temp_store = MEMORY",
                    "trusted_schema = OFF", "cache_size = -2000"):
@@ -84,25 +113,43 @@ def connect(wall_seconds: float = WALL_SECONDS) -> Sandbox:
     con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_LENGTH)
     con.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, MAX_LIKE_PATTERN)
     con.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-    con.deadline = time.monotonic() + wall_seconds
 
     def progress() -> int:
         con.steps += _PROGRESS_EVERY
-        return 1 if con.steps > MAX_VM_STEPS or time.monotonic() > con.deadline else 0
+        if con.steps > MAX_VM_STEPS:
+            con.stop_reason = con.stop_reason or "limit"
+            return 1
+        if time.monotonic() > con.deadline:
+            con.stop_reason = con.stop_reason or "timeout"
+            return 1
+        return 0
 
     con.set_progress_handler(progress, _PROGRESS_EVERY)
-    con.timer = threading.Timer(wall_seconds, _interrupt, (con,))
-    con.timer.daemon = True
-    con.timer.start()
+    con.rearm(wall_seconds)
     con.set_authorizer(_authorizer(con))
     return con
 
 
-def _interrupt(con: Sandbox) -> None:
+def _interrupt(con: Sandbox, generation: int) -> None:
+    if generation != con.generation:
+        return  # a budget that was replaced
+    con.stop_reason = con.stop_reason or "timeout"
     try:
         con.interrupt()
     except sqlite3.ProgrammingError:
         pass  # already closed
+
+
+def classify(con: Sandbox, exc: BaseException) -> str:
+    """`timeout`, `limit` or `error` for a failure on this connection."""
+    if isinstance(exc, SqlError) and exc.kind != "error":
+        return exc.kind
+    msg = str(exc).lower()
+    if "interrupt" in msg:
+        return getattr(con, "stop_reason", None) or "timeout"
+    if isinstance(exc, MemoryError) or any(m in msg for m in LIMIT_MESSAGES):
+        return "limit"
+    return "error"
 
 
 def clean(sql: str) -> str:
@@ -131,8 +178,9 @@ def database(context: str) -> Sandbox:
     try:
         con.executescript(context or "")
     except (sqlite3.Error, ValueError, OverflowError, MemoryError) as exc:
+        kind = classify(con, exc)
         con.close()
-        raise SqlError(f"context failed: {exc}") from exc
+        raise SqlError(f"context failed: {exc}", kind) from exc
     return con
 
 
@@ -143,7 +191,7 @@ def _fetch(cur: sqlite3.Cursor) -> list[tuple]:
         rows.extend(batch)
         size += sum(len(v) if isinstance(v, str | bytes) else 8 for r in batch for v in r)
         if len(rows) > MAX_ROWS or size > MAX_FETCH_BYTES:
-            raise SqlError(f"result too large (>{MAX_ROWS} rows or >{MAX_FETCH_BYTES} bytes)")
+            raise SqlError(f"result too large (>{MAX_ROWS} rows or >{MAX_FETCH_BYTES} bytes)", "limit")
     return rows
 
 
@@ -161,7 +209,7 @@ def execute(con: sqlite3.Connection, sql: str) -> tuple[list[tuple], bool]:
             is_query = cur.description is not None
             rows = _fetch(cur)
     except (sqlite3.Error, ValueError, OverflowError, MemoryError) as exc:
-        raise SqlError(str(exc)) from exc
+        raise SqlError(str(exc), classify(con, exc)) from exc
     return rows, is_query
 
 
@@ -170,25 +218,43 @@ def run(con: sqlite3.Connection, sql: str) -> list[tuple]:
     return execute(con, sql)[0]
 
 
-def compiles(con: sqlite3.Connection, sql: str) -> bool:
-    """True if every statement compiles (is prepared by SQLite) against the schema as the statements before it
-    left it. Each statement is compiled with EXPLAIN first; only then is it run (sandboxed, on this throwaway
-    database) so the next one sees its schema changes. A runtime error after a clean compile, such as a
-    constraint violation, does not make the SQL invalid."""
+def compile_check(con: Sandbox, sql: str) -> str:
+    """How the validity check ended: `none` when every statement compiles (is prepared by SQLite) against the schema
+    as the statements before it left it; `error` when one does not (or there is no SQL); `timeout` or `limit` when a
+    compile was stopped by its budget. Each statement is compiled with EXPLAIN first; only then is it run (sandboxed,
+    on this throwaway database) so the next one sees its schema changes. Every statement (its compile and, for an
+    earlier statement, its run) gets its own fresh budget (rearm), so the time the context or an earlier statement
+    used is never left over against a later compile. A runtime failure of an earlier statement (a constraint, or its own budget) leaves the schema as it
+    was before it, and does not make the SQL invalid."""
     statements = split_statements(clean(sql))
     if not statements:
-        return False
+        return "error"
     for i, stmt in enumerate(statements):
+        con.rearm()
         try:
             con.execute("EXPLAIN " + stmt).fetchall()
-        except (sqlite3.Error, ValueError, OverflowError, MemoryError):
-            return False
+        except (sqlite3.Error, ValueError, OverflowError, MemoryError) as exc:
+            return classify(con, exc)
         if i < len(statements) - 1:
             try:
                 _fetch(con.execute(stmt))
             except (sqlite3.Error, ValueError, OverflowError, MemoryError, SqlError):
                 pass
-    return True
+    return "none"
+
+
+def compiles(con: Sandbox, sql: str) -> bool:
+    """True if every statement compiles (compile_check is `none`)."""
+    return compile_check(con, sql) == "none"
+
+
+def norm_value(value: object) -> object:
+    """Floats rounded to 6 places, in result rows and in the end state alike (D-4)."""
+    return round(value, 6) if isinstance(value, float) else value
+
+
+def norm_rows(rows: list[tuple]) -> list[tuple]:
+    return [tuple(norm_value(v) for v in r) for r in rows]
 
 
 _LITERAL = re.compile(r"'(?:[^']|'')*'")
@@ -230,8 +296,9 @@ def state(con: Sandbox) -> dict:
     - every schema object (type, name, table; names lower-cased as SQLite treats them);
     - tables: each column's name, affinity, NOT NULL, default and primary-key position, their indexes (unique,
       partial, key columns with order and collation), their foreign keys (target table and columns, ON UPDATE /
-      ON DELETE, MATCH), their CHECK constraints (normalised expressions, N2.1), and their rows (sorted);
-    - views: column names and rows; explicit indexes and triggers: their SQL, normalised.
+      ON DELETE, MATCH), their CHECK constraints (normalised expressions, N2.1), and their rows (sorted, floats
+      rounded to 6 places as in result rows);
+    - views: column names and rows (floats rounded the same way); explicit indexes and triggers: their SQL, normalised.
     Views are compared by what they return, not by their wording.
     """
     con.trusted = True
@@ -292,9 +359,9 @@ def _describe(con: Sandbox, kind: str, name: str, sql: str | None) -> object:
             fks.setdefault(fid, []).append((seq, (target or "").lower(), (frm or "").lower(), (to or "").lower(),
                                             on_update, on_delete, match))
         foreign = sorted((tuple(sorted(v)) for v in fks.values()), key=repr)
-        rows = sorted(_fetch(con.execute(f'SELECT * FROM "{quoted}"')), key=repr)
+        rows = sorted(norm_rows(_fetch(con.execute(f'SELECT * FROM "{quoted}"'))), key=repr)
         return cols, sorted(indexes, key=repr), foreign, check_constraints(sql), rows
     if kind == "view":
         cur = con.execute(f'SELECT * FROM "{quoted}"')
-        return [d[0].lower() for d in cur.description], sorted(_fetch(cur), key=repr)
+        return [d[0].lower() for d in cur.description], sorted(norm_rows(_fetch(cur)), key=repr)
     return normalise_sql(sql)

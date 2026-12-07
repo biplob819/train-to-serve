@@ -1,0 +1,16 @@
+{
+  "what": "padding factor of N2.1 training: padded input tokens / non-pad input tokens over the first 2,000 micro-batches (1,000 steps x 2 accumulation) in the HF Trainer's own dataloader order",
+  "measured_on": "2026-12-07, laptop CPU, no GPU (dataloader only; no model weights)",
+  "script": "scratchpad/ts-v2/padding.py (pre-run review 2)",
+  "data_hash": "b2015433ff17",
+  "tokenizer": "Qwen/Qwen2.5-1.5B-Instruct@989aa7980e4cf806f80c7fef2b1adb7bc71aa306 (tokenizer files only)",
+  "seed": 0,
+  "micro_batch": 8,
+  "seq_len": 512,
+  "micro_batches": 2000,
+  "examples": 99485,
+  "mean_example_tokens": 150.92,
+  "real_tokens": 2413044,
+  "padded_tokens": 4047576,
+  "factor": 1.6773734751624918
+}

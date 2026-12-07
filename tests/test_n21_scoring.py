@@ -56,21 +56,21 @@ def test_a_gold_query_that_times_out_or_fails_is_a_recorded_exclusion(monkeypatc
             {"id": 3, "sql_context": CTX, "sql": "SELECT nope FROM plots", "sql_task_type": "b"},
             {"id": 4, "sql_context": CTX, "sql": "SELECT crop FROM plots", "sql_task_type": "b"}]
     gold = evaluate.gold_outcomes(rows)
-    assert [g.reason for g in gold] == [None, "timeout", "error", None]
+    assert [g.reason for g in gold] == [None, "limit", "error", None], "the step budget is a limit (review 2)"
     assert all(g.ms >= 0 for g in gold)
     s = evaluate.score(rows, ["SELECT 2", "SELECT 1", "SELECT 1", "SELECT 1"], gold=gold)
-    assert s.excluded == {2: "timeout", 3: "error"}
+    assert s.excluded == {2: "limit", 3: "error"}
     assert s.correct == [1, None, None, 0] and s.valid == [1, None, None, 1]
     assert (s.n, s.n_total, s.exec_acc, s.valid_sql_rate) == (2, 4, 50.0, 100.0)
     # Without a precomputed gold the same exclusions happen (no ValueError).
-    assert evaluate.score(rows, ["SELECT 2"] * 4).excluded == {2: "timeout", 3: "error"}
+    assert evaluate.score(rows, ["SELECT 2"] * 4).excluded == {2: "limit", 3: "error"}
     report = evaluate.gold_report(rows, gold)
-    assert report["excluded"] == {"2": "timeout", "3": "error"}
+    assert report["excluded"] == {"2": "limit", "3": "error"}
     assert report["n"] == 4 and report["n_excluded"] == 2
     assert report["sqlite_version"] == sqlrun.sqlite3.sqlite_version
     t = report["timing_ms"]
     assert t["p50"] <= t["p90"] <= t["p99"] <= t["max"] and t["n"] == 4
-    assert report["wall_limit_s"] == sqlrun.WALL_SECONDS and "over_1s" in report and "over_half_limit" in report
+    assert report["wall_limit_s"] == sqlrun.WALL_SECONDS and "over_1s" in report and "over_half_limit" not in report
 
 
 def test_score_by_query_type():

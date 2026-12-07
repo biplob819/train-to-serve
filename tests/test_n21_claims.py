@@ -57,18 +57,18 @@ def test_the_laptop_gold_timing_quoted_in_the_run_state_and_changelog_is_committ
 
 def test_the_gold_timing_the_spec_promises_is_what_gold_report_writes():
     section = SPEC.split("Gold timing distribution")[1].split("\n  - End state")[0]
-    for phrase in ("`timing_ms`", "`over_1s`", "`timeout`", "`over_half_limit`", "results/data/gold_timing_laptop.json"):
+    for phrase in ("`timing_ms`", "`over_1s`", "`timeout`", "`limit`", "results/data/gold_timing_laptop.json"):
         assert phrase in section, phrase
     rows = [{"id": 1, "sql_context": "CREATE TABLE t (a INT); INSERT INTO t VALUES (1);", "sql": "SELECT a FROM t"}]
     report = evaluate.gold_report(rows, evaluate.gold_outcomes(rows))
-    assert {"timing_ms", "over_1s", "over_half_limit", "excluded"} <= set(report)
+    assert {"timing_ms", "over_1s", "excluded"} <= set(report)
     assert {"mean", "p50", "p90", "p99", "max"} <= set(report["timing_ms"])
-    assert sqlrun.WALL_SECONDS == 2.0, "over_half_limit equals over_1s only while the limit is 2 s: reword the spec"
+    assert sqlrun.WALL_SECONDS == 2.0, "the spec quotes the 2 s wall clock"
 
 
 def test_the_scorer_version_decisions_quote_is_the_code_constant():
-    assert evaluate.EVALKIT_VERSION == "t2s-eval-2"
-    assert "`t2s-eval-2`" in DECISIONS.split("## D-9")[1]
+    assert evaluate.EVALKIT_VERSION == "t2s-eval-3"
+    assert "`t2s-eval-3`" in DECISIONS.split("## D-4")[1].split("## D-5")[0]
 
 
 # ---------- L-12: the per-run outputs the spec lists are written ----------
@@ -110,7 +110,7 @@ def test_every_session_field_the_landing_check_reads_is_written_by_the_notebook(
     cell = next("".join(c["source"]) for c in nb["cells"] if "session = {" in "".join(c["source"]))
     written = set(re.findall(r'"(\w+)":', cell.split("session = {")[1].split("os.makedirs")[0]))
     read = {"provider", "tag", "commit", "engine", "failed_step", "error", "error_tail", "gpus", "driver_cuda",
-            "session_hours", "finished_at", "vllm", "sqlite", "kernel_packages", "steps_min"}
+            "session_hours", "finished_at", "vllm", "sqlite", "kernel_packages", "steps_min", "prereg_sha256"}
     assert read <= written, sorted(read - written)
     land_src = (ROOT / "src" / "t2s" / "land.py").read_text()
     assert all(f'"{k}"' in land_src for k in read - {"error_tail"}), "the check reads each of these fields"

@@ -1,5 +1,6 @@
 """N2.1: the measured Kaggle run is committed with its loss curve and held-out score (skips until the owner's run
-lands; proofs-run fails a skipped proof, so TS-02 cannot go green before then)."""
+lands; proofs-run fails a skipped proof, so TS-02 cannot go green before then). A committed run that failed, or that
+landed labelled partial, fails here and names the step: it never looks like a run that has not happened yet."""
 import json
 from pathlib import Path
 
@@ -16,8 +17,16 @@ CONFIG = ROOT / "configs" / "train" / "lora_1gpu.yaml"
 def test_measured_baseline_is_committed_with_loss_curve_and_held_out_score():
     """TS-02's contract proof. Everything is recomputed from the committed per-row flags by check_results; the rest
     are the facts that make it the measured run the prereg asks for."""
-    summary_file = RESULTS / "summary.json"
-    if not summary_file.is_file() or json.loads(summary_file.read_text()).get("simulated", True):
+    summary_file, session_file, landing_file = (RESULTS / f for f in ("summary.json", "session.json", "LANDING.json"))
+    if session_file.is_file():
+        session = json.loads(session_file.read_text())
+        assert session.get("failed_step") is None, (
+            f"results/n21 holds a failed run: failed_step {session.get('failed_step')!r} ({session.get('error')})")
+    if landing_file.is_file():
+        landing = json.loads(landing_file.read_text())
+        assert landing.get("status") == "full", f"results/n21 landed labelled {landing.get('status')!r}, not a full run"
+    if not session_file.is_file() and (not summary_file.is_file()
+                                       or json.loads(summary_file.read_text()).get("simulated", True)):
         pytest.skip("waiting for the owner's Kaggle run: no measured results/n21 committed yet")
     assert baseline.check_results(RESULTS) == []
     s = json.loads(summary_file.read_text())

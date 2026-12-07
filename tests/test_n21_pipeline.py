@@ -1,5 +1,5 @@
 """N2.1 on CPU: the whole Kaggle pipeline (prep, two seeded training runs, four generation passes, scoring, promotion,
-repeatability, bundle) on a tiny local HF-format model, checked by the same `check_results` the contract proof
+repeatability, bundle, and the vLLM smoke on a fake engine) on a tiny local HF-format model, checked by the same `check_results` the contract proof
 applies to the real run. Tampering with any committed number must make the check fail."""
 import json
 import shutil
@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from n21_helpers import FIXTURE, build_tiny_hf_model, tiny_config
+from n21_helpers import run_cpu_pipeline
 
 from t2s import baseline, cli
 from t2s.registry import Registry
@@ -15,22 +15,8 @@ from t2s.registry import Registry
 
 @pytest.fixture(scope="module")
 def pipeline(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp("n21")
-    model_dir = build_tiny_hf_model(tmp / "model")
-    config = str(tiny_config(tmp, model_dir))
-    data_dir, results, work = tmp / "data", tmp / "results" / "n21", tmp / "work"
-    reg = str(results / "registry.sqlite")
-    assert cli.main(["prep", "--source", str(FIXTURE), "--out", str(data_dir), "--val-size", "3"]) == 0
-    for label in ("run-a", "run-b"):
-        assert cli.main(["train", "--config", config, "--data", str(data_dir), "--label", label,
-                         "--out", str(work / label), "--checkpoints", str(work / f"{label}-ckpt"),
-                         "--results", str(results), "--registry", reg]) == 0
-    assert cli.main(["generate", "--config", config, "--data", str(data_dir), "--results", str(results),
-                     "--engine", "hf", "--pass", "base", "--pass", "base-chat:chat",
-                     "--pass", f"run-a={work / 'run-a' / 'adapter'}",
-                     "--pass", f"run-b={work / 'run-b' / 'adapter'}"]) == 0
-    assert cli.main(["score", "--config", config, "--data", str(data_dir), "--results", str(results),
-                     "--registry", reg]) == 0
+    run = run_cpu_pipeline(tmp_path_factory.mktemp("n21"))
+    tmp, results = run["tmp"], run["results"]
     assert cli.main(["bundle", "--results", str(results), "--out", str(tmp / "n21_results.zip")]) == 0
     return tmp, results
 

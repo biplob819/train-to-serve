@@ -34,7 +34,7 @@ def test_notebook_cells_compile():
 
 def test_notebook_pins_the_tag_installs_per_d3_and_uses_one_gpu():
     code = _code()
-    assert re.search(r'^TAG = "t2s-n21-v1"', code, re.MULTILINE)
+    assert re.search(r'^TAG = "t2s-n21-v2"', code, re.MULTILINE)
     assert "--branch {TAG}" in code
     assert "pip install -q --no-deps -e ." in code, "D-3: keep Kaggle's CUDA torch"
     assert "uv sync" not in code and "pip install -e ." not in code.replace("--no-deps -e .", "")
@@ -55,8 +55,8 @@ def test_notebook_fixes_a_time_budget_for_every_step():
     budget = eval(m.group(1))  # a literal dict in our own notebook
     assert set(budget) == {"setup", "vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score",
                            "package"}
-    assert sum(budget.values()) <= 6 * 60, "well inside Kaggle's 12 h session"
-    assert budget["train-run-a"] * 60 > 5400, "the step timeout sits above the in-run 90 min guard"
+    assert sum(budget.values()) <= 8 * 60, "about 8 h, well inside Kaggle's 12 h session"
+    assert budget["train-run-a"] * 60 - 5400 >= 50 * 60, "the step timeout sits 50 min above the in-run 90 min guard"
     for step in budget:
         assert f'"{step}"' in code.split("BUDGET_MIN", 1)[1].split("\n", 2)[2], f"step {step} is never run"
 
@@ -75,19 +75,20 @@ def _cell_index(needle: str) -> int:
     return next(i for i, (src, kind) in enumerate(_cells()) if kind == "code" and needle in src)
 
 
-def test_vllm_smoke_runs_before_any_measured_step_and_measured_steps_cannot_stop_packaging():
-    order = [_cell_index('run("setup"'), _cell_index('run("vllm-smoke"'), _cell_index('measured("prep"'),
+def test_vllm_smoke_runs_before_any_measured_step_and_no_step_can_stop_packaging():
+    order = [_cell_index('measured("setup", setup)'), _cell_index('measured("vllm-smoke"'), _cell_index('measured("prep"'),
              _cell_index('measured("train-run-a"'), _cell_index('measured("train-run-b"'),
-             _cell_index('measured("generate"'), _cell_index('measured("score"'), _cell_index('"failed_step"'),
-             _cell_index('run("package"')]
+             _cell_index('measured("generate"'), _cell_index('measured("score"'), _cell_index("session = write_session()"),
+             _cell_index("package()\nbanner()")]
     assert order == sorted(order) and len(set(order)) == len(order)
     code = _code()
-    for step in ("prep", "train-run-a", "train-run-b", "generate", "score"):
+    for step in ("vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score"):
         assert f'measured("{step}"' in code and f'run("{step}"' not in code, step
-    package = _cells()[_cell_index('run("package"')][0]
-    assert package.index("-m t2s bundle") < package.index("if FAILED:"), "the zip is written before the failure is raised"
-    session = _cells()[_cell_index('"failed_step"')][0]
-    assert '"error_tail"' in session and "if FAILED" not in session.split("session = {")[0]
+    helpers = _cells()[_cell_index("def package(")][0]
+    package = helpers.split("def package(")[1].split("\ndef ")[0]
+    assert "-m t2s bundle" in package and "RECORD_FILES" in package, "the zip is written whatever failed"
+    session = helpers.split("def write_session(")[1].split("\ndef ")[0]
+    assert '"error_tail"' in session and '"failed_step"' in session
 
 
 def _helpers(tmp_path):

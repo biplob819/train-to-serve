@@ -7,14 +7,19 @@ Layout of results/n21 (written by `t2s train`, `t2s generate`, `t2s score`):
   runs/<label>/train_metrics.jsonl        the loss curve (every step)
   runs/<label>/gpu_samples.jsonl          ibench GPU_SAMPLES columns, about 1 Hz
   eval/<label>/generations.jsonl, meta.json   raw completions and the engine settings
-  eval/<label>/predictions.jsonl          id, query type, extracted SQL, correct, valid, excluded
-  eval/<label>/scores.json                exec accuracy, valid-SQL rate, by query type, bootstrap CIs
+  eval/<label>/predictions.jsonl          id, query type, extracted SQL, correct, valid, excluded, pred_error
+  eval/<label>/scores.json                exec accuracy, valid-SQL rate, by query type, bootstrap CIs, pred_errors
   gold.json                               gold exclusions and timing on the scoring machine
+  smoke.json                              the vLLM smoke report (written by `t2s vllm-smoke --publish`)
   promotion.json, repeatability.json, quality.jsonl (ibench QUALITY columns), summary.json
+
+The promotion rule compares base (the raw template) with run-a, fixed before the run (the owner's D-11). base-chat is
+a secondary number, labelled post hoc in the summary, and never enters the rule.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sqlite3
@@ -31,6 +36,16 @@ QUALITY_BOOT = 2_000  # resamples for the per-model CIs in the quality rows (the
 QUALITY_COLUMNS = ("run_id", "model", "precision", "eval_set", "metric", "score", "ci_low", "ci_high",
                    "evalkit_version")  # ibench QUALITY; run_id holds the adapter id (Tech Spec §3)
 PRECISION = {"float16": "fp16", "float32": "fp32", "bfloat16": "bf16"}
+STYLE = {BASE: "raw", BASE_CHAT: "chat", ADAPTER: "raw", RERUN: "raw"}  # the prompt each pass must use
+COMPARISON = "base (raw template) vs run-a, fixed before the run whatever the scores (D-11)"
+POST_HOC = ("base model with its chat template: a secondary number, reported alongside and post hoc; it is not part "
+            "of the promotion rule and cannot change the decision (D-11)")
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def prereg_sha256(root: Path = ROOT) -> str | None:
+    f = Path(root) / "docs" / "prereg.md"
+    return hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else None
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -58,12 +73,19 @@ def scores_from_predictions(preds: list[dict], seed: int) -> dict:
     groups: dict[str, list[dict]] = {}
     for p in scored:
         groups.setdefault(p["sql_task_type"], []).append(p)
+    pred_errors = {check: {k: 0 for k in sqlrun.PRED_ERRORS} for check in ("exec", "valid")}
+    for p in scored:
+        for check, counts in pred_errors.items():
+            kind = (p.get("pred_error") or {}).get(check)
+            if kind in counts:
+                counts[kind] += 1
     out = {
         "n": n, "n_total": len(preds), "n_excluded": len(preds) - n,
         "exec_acc": 100.0 * sum(c) / n if n else 0.0, "valid_sql_rate": 100.0 * sum(v) / n if n else 0.0,
         "by_type": {t: {"n": len(g), "exec_acc": 100.0 * sum(p["correct"] for p in g) / len(g),
                         "valid_sql_rate": 100.0 * sum(p["valid"] for p in g) / len(g)}
                     for t, g in sorted(groups.items())},
+        "pred_errors": pred_errors,
     }
     if n:
         out["exec_acc_ci"] = list(promote.bootstrap_ci(c, seed=seed, n_boot=QUALITY_BOOT))
@@ -82,7 +104,7 @@ def promotion_from(base: list[dict], adapter: list[dict], seed: int) -> dict:
     b, a = _paired(base, adapter)
     d = promote.evaluate_promotion([p["correct"] for p in b], [p["correct"] for p in a],
                                    [p["valid"] for p in b], [p["valid"] for p in a], seed=seed)
-    return {"base": BASE, "adapter": ADAPTER, "promote": d.promote, "failed": d.failed, "gain": d.gain,
+    return {"base": BASE, "adapter": ADAPTER, "comparison": COMPARISON, "promote": d.promote, "failed": d.failed, "gain": d.gain,
             "ci_low": d.ci_low, "ci_high": d.ci_high, "valid_drop": d.valid_drop, "detail": d.detail,
             "rule": {"min_gain": promote.MIN_GAIN, "ci_level": promote.CI_LEVEL,
                      "max_valid_drop": promote.MAX_VALID_DROP, "n_boot": promote.N_BOOT}}
@@ -149,8 +171,8 @@ def score_all(cfg: dict, prepared, results: Path, registry: Registry) -> dict:
         s = evaluate.score(rows, [g["prediction"] for g in gens], gold)
         preds[label] = [{"id": r["id"], "sql_task_type": r.get("sql_task_type", "unknown"),
                          "prediction": g["prediction"], "correct": c, "valid": v,
-                         "excluded": s.excluded.get(r["id"])}
-                        for r, g, c, v in zip(rows, gens, s.correct, s.valid, strict=True)]
+                         "excluded": s.excluded.get(r["id"]), "pred_error": e}
+                        for r, g, c, v, e in zip(rows, gens, s.correct, s.valid, s.pred_error, strict=True)]
         write_jsonl(results / "eval" / label / "predictions.jsonl", preds[label])
         scores[label] = scores_from_predictions(preds[label], seed)
         write_json(results / "eval" / label / "scores.json", {"label": label, **scores[label],
@@ -173,8 +195,11 @@ def score_all(cfg: dict, prepared, results: Path, registry: Registry) -> dict:
         "scores": {lab: {k: scores[lab][k] for k in ("exec_acc", "valid_sql_rate", "n")} for lab in labels},
         "promotion": {k: promotion[k] for k in ("promote", "failed", "gain", "ci_low", "ci_high", "valid_drop")},
         "repeatability": {k: repeat[k] for k in ("abs_diff", "within_tolerance", "tolerance")},
+        "secondary": {BASE_CHAT: {"exec_acc": scores[BASE_CHAT]["exec_acc"],
+                                   "valid_sql_rate": scores[BASE_CHAT]["valid_sql_rate"], "post_hoc": True,
+                                   "note": POST_HOC}},
         "evalkit_version": evaluate.EVALKIT_VERSION, "sqlite_version": sqlrun.sqlite3.sqlite_version,
-        "git_sha": train.git_sha(),
+        "git_sha": train.git_sha(), "prereg_sha256": prereg_sha256(),
     }
     q = quality_rows(summary, scores)
     write_jsonl(results / "quality.jsonl", q)
@@ -207,7 +232,8 @@ def check_results(results: Path) -> list[str]:
     registry and the training logs. Used by the contract proof on the real run and by the CPU pipeline test."""
     results = Path(results)
     problems: list[str] = []
-    need = ["summary.json", "gold.json", "promotion.json", "repeatability.json", "quality.jsonl", "registry.sqlite"]
+    need = ["summary.json", "gold.json", "promotion.json", "repeatability.json", "quality.jsonl", "registry.sqlite",
+            "smoke.json"]
     need += [f"eval/{lab}/{f}" for lab in LABELS for f in ("generations.jsonl", "meta.json", "predictions.jsonl",
                                                            "scores.json")]
     need += [f"runs/{lab}/{f}" for lab in RUN_LABELS for f in ("train_summary.json", "train_metrics.jsonl",
@@ -239,6 +265,7 @@ def check_results(results: Path) -> list[str]:
             problems.append(f"{lab}: exclusions differ from base's")
         if any((x["excluded"] is None) != (x["correct"] is not None) for x in p):
             problems.append(f"{lab}: a row is both excluded and scored, or neither")
+        problems += pred_error_problems(lab, p)
         gens = read_jsonl(results / "eval" / lab / "generations.jsonl")
         if [g["id"] for g in gens] != ids or any(generate.extract_sql(g["text"]) != x["prediction"]
                                                   for g, x in zip(gens, p, strict=True)):
@@ -249,6 +276,14 @@ def check_results(results: Path) -> list[str]:
             problems.append(f"{lab}: scores.json does not follow from predictions.jsonl")
         if not _close(summary["scores"].get(lab), {k: scores[lab][k] for k in ("exec_acc", "valid_sql_rate", "n")}):
             problems.append(f"{lab}: summary score differs")
+    sec = (summary.get("secondary") or {}).get(BASE_CHAT)
+    if BASE_CHAT in scores and not (isinstance(sec, dict) and sec.get("post_hoc") is True and sec.get("note") == POST_HOC
+                                    and _close([sec.get("exec_acc"), sec.get("valid_sql_rate")],
+                                               [scores[BASE_CHAT]["exec_acc"], scores[BASE_CHAT]["valid_sql_rate"]])):
+        problems.append("summary secondary base-chat is not the post hoc base-chat score (D-11)")
+    problems += [f"smoke: {x}" for x in generate.smoke_report_problems(
+        json.loads((results / "smoke.json").read_text()))]
+    problems += _meta_problems(results, summary)
     if problems:
         return problems
 
@@ -266,6 +301,45 @@ def check_results(results: Path) -> list[str]:
     if not _close(read_jsonl(results / "quality.jsonl"), quality_rows(summary, scores)):
         problems.append("quality.jsonl does not follow from the scores")
     problems += _check_runs(results, summary)
+    return problems
+
+
+def pred_error_problems(label: str, preds: list[dict]) -> list[str]:
+    """`pred_error` is None on an excluded row; on a scored row it holds `exec` and `valid`, each one of
+    sqlrun.PRED_ERRORS, and agrees with the flags: a correct row ran to the end, and valid is 1 exactly when the
+    validity check ended `none`."""
+    for x in preds:
+        e = x.get("pred_error")
+        if x.get("correct") is None:
+            if e is not None:
+                return [f"{label}: row {x.get('id')} is excluded but has a pred_error"]
+            continue
+        if not isinstance(e, dict) or set(e) != {"exec", "valid"} or not all(e[k] in sqlrun.PRED_ERRORS for k in e):
+            return [f"{label}: row {x.get('id')} pred_error {e!r} is not exec and valid of {sqlrun.PRED_ERRORS}"]
+        if x["correct"] == 1 and e["exec"] != "none":
+            return [f"{label}: row {x.get('id')} is correct but its execution ended {e['exec']!r}"]
+        if (x["valid"] == 1) != (e["valid"] == "none"):
+            return [f"{label}: row {x.get('id')} valid {x['valid']} disagrees with its validity check {e['valid']!r}"]
+    return []
+
+
+def _meta_problems(results: Path, summary: dict) -> list[str]:
+    """Each eval pass is tied to what it claims to be: the model and revision of the summary, its prompt style, and
+    for run-a and run-b the adapter whose sha256 the train summary records (none for the base passes)."""
+    problems = []
+    for lab in LABELS:
+        meta = json.loads((results / "eval" / lab / "meta.json").read_text())
+        if lab in RUN_LABELS:
+            want = json.loads((results / "runs" / lab / "train_summary.json").read_text()).get("adapter_sha256")
+        else:
+            want = None
+        if meta.get("adapter_sha256") != want:
+            problems.append(f"{lab}: meta adapter_sha256 {meta.get('adapter_sha256')!r} is not the train summary's {want!r}")
+        if meta.get("style") != STYLE[lab]:
+            problems.append(f"{lab}: meta style {meta.get('style')!r}, expected {STYLE[lab]!r}")
+        for key in ("model", "model_revision"):
+            if meta.get(key) != summary.get(key):
+                problems.append(f"{lab}: meta {key} {meta.get(key)!r} differs from the summary's {summary.get(key)!r}")
     return problems
 
 
