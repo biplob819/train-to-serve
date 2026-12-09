@@ -1,0 +1,27 @@
+{
+  "adapter": "run-a",
+  "base": "base",
+  "ci_high": 9.360156468,
+  "ci_low": 6.705783738,
+  "comparison": "base (raw template) vs run-a, fixed before the run whatever the scores (D-11)",
+  "detail": {
+    "adapter_exec_acc": 70.77395920648226,
+    "adapter_valid_sql_rate": 95.36183291422185,
+    "base_exec_acc": 62.75495948588991,
+    "base_valid_sql_rate": 94.5794914780665,
+    "ci_level": 0.95,
+    "n": 3579,
+    "n_boot": 10000,
+    "seed": 0
+  },
+  "failed": [],
+  "gain": 8.018999721,
+  "promote": true,
+  "rule": {
+    "ci_level": 0.95,
+    "max_valid_drop": 2.0,
+    "min_gain": 5.0,
+    "n_boot": 10000
+  },
+  "valid_drop": -0.782341436
+}

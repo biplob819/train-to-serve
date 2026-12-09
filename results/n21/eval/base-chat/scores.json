@@ -1,0 +1,53 @@
+{
+  "by_type": {
+    "analytics and reporting": {
+      "exec_acc": 65.54568527918782,
+      "n": 3152,
+      "valid_sql_rate": 95.17766497461929
+    },
+    "data definition": {
+      "exec_acc": 65.38461538461539,
+      "n": 26,
+      "valid_sql_rate": 96.15384615384616
+    },
+    "data manipulation": {
+      "exec_acc": 61.60220994475138,
+      "n": 362,
+      "valid_sql_rate": 98.61878453038673
+    },
+    "data retrieval": {
+      "exec_acc": 51.282051282051285,
+      "n": 39,
+      "valid_sql_rate": 100.0
+    }
+  },
+  "evalkit_version": "t2s-eval-3",
+  "exec_acc": 64.99022073204806,
+  "exec_acc_ci": [
+    63.341715563,
+    66.499022073
+  ],
+  "label": "base-chat",
+  "n": 3579,
+  "n_excluded": 0,
+  "n_total": 3579,
+  "pred_errors": {
+    "exec": {
+      "error": 159,
+      "limit": 0,
+      "none": 3420,
+      "timeout": 0
+    },
+    "valid": {
+      "error": 158,
+      "limit": 0,
+      "none": 3421,
+      "timeout": 0
+    }
+  },
+  "valid_sql_rate": 95.58535903883767,
+  "valid_sql_rate_ci": [
+    94.914780665,
+    96.255937413
+  ]
+}

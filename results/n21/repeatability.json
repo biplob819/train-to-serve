@@ -1,0 +1,15 @@
+{
+  "abs_diff": 0.083822297,
+  "exec_acc": [
+    70.77395920648226,
+    70.69013690975133
+  ],
+  "identical_predictions": 0.991617770326907,
+  "labels": [
+    "run-a",
+    "run-b"
+  ],
+  "n": 3579,
+  "tolerance": 1.0,
+  "within_tolerance": true
+}

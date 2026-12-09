@@ -1,0 +1,16 @@
+{
+  "excluded": {},
+  "n": 3579,
+  "n_excluded": 0,
+  "over_1s": 0,
+  "sqlite_version": "3.45.1",
+  "timing_ms": {
+    "max": 2.247,
+    "mean": 0.761,
+    "n": 3579,
+    "p50": 0.71,
+    "p90": 0.934,
+    "p99": 1.521
+  },
+  "wall_limit_s": 2.0
+}

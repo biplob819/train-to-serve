@@ -1,0 +1,28 @@
+{
+  "adapter_sha256": {
+    "run-a": "e5cd45d5f50083728e775e8002f6452d5fcaaa9a392c6b7d4716a42f744e528b",
+    "run-b": "f157847d800eefc2edef85838a048d86115517cad9f37cd2b1ed6b2410cfc7c8"
+  },
+  "driver": "580.178.04",
+  "failed_step": null,
+  "gpus": [
+    "Tesla T4, 580.178.04, 15360 MiB",
+    "Tesla T4, 580.178.04, 15360 MiB"
+  ],
+  "landed_at": "2026-12-09T12:42:55Z",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "prereg_commit": "8c83a81a501b8b108abc284b46b09afc3d268531",
+  "prereg_sha256": "6738ace26181727c61f7b9b251ce82077cdb516660dae087e4a6829666a5e815",
+  "run_ids": {
+    "run-a": "20261209T074609-54498612",
+    "run-b": "20261209T084811-9d5ee869"
+  },
+  "smoke": "checked",
+  "status": "full",
+  "tag": "t2s-n21-v3",
+  "tag_commit": "0e2c848ac70dc8e00e81a12d8a498535e3871af8",
+  "tool": "t2s land",
+  "zip_name": "n21_results.zip",
+  "zip_sha256": "49c12129432e730da6e0ec285d7386af35f4786ab591f6a2cebee1483a086ea3"
+}

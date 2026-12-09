@@ -1,0 +1,75 @@
+{
+  "adapters": {
+    "base": "base:Qwen/Qwen2.5-1.5B-Instruct",
+    "base-chat": "base-chat:Qwen/Qwen2.5-1.5B-Instruct",
+    "run-a": "20261209T074609-54498612-step1000",
+    "run-b": "20261209T084811-9d5ee869-step1000"
+  },
+  "config_hash": "14e6bab5131176fd0dd33d3b106cea11f25e0193c326c4bb88fc4a42a881f70a",
+  "data_hash": "b2015433ff1723f46b53d533f3aa66bf843bfa0d2eea928c200b871bbacf3f0a",
+  "eval_seed": 0,
+  "eval_set": "gretel-test-filtered@b2015433ff17",
+  "evalkit_version": "t2s-eval-3",
+  "git_sha": "0e2c848ac70dc8e00e81a12d8a498535e3871af8",
+  "labels": [
+    "base",
+    "base-chat",
+    "run-a",
+    "run-b"
+  ],
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "n_eval": 3579,
+  "n_excluded": 0,
+  "precision": "fp16",
+  "prereg_sha256": "6738ace26181727c61f7b9b251ce82077cdb516660dae087e4a6829666a5e815",
+  "promotion": {
+    "ci_high": 9.360156468,
+    "ci_low": 6.705783738,
+    "failed": [],
+    "gain": 8.018999721,
+    "promote": true,
+    "valid_drop": -0.782341436
+  },
+  "repeatability": {
+    "abs_diff": 0.083822297,
+    "tolerance": 1.0,
+    "within_tolerance": true
+  },
+  "runs": {
+    "run-a": "20261209T074609-54498612",
+    "run-b": "20261209T084811-9d5ee869"
+  },
+  "scores": {
+    "base": {
+      "exec_acc": 62.75495948588991,
+      "n": 3579,
+      "valid_sql_rate": 94.5794914780665
+    },
+    "base-chat": {
+      "exec_acc": 64.99022073204806,
+      "n": 3579,
+      "valid_sql_rate": 95.58535903883767
+    },
+    "run-a": {
+      "exec_acc": 70.77395920648226,
+      "n": 3579,
+      "valid_sql_rate": 95.36183291422185
+    },
+    "run-b": {
+      "exec_acc": 70.69013690975133,
+      "n": 3579,
+      "valid_sql_rate": 95.30595138306789
+    }
+  },
+  "secondary": {
+    "base-chat": {
+      "exec_acc": 64.99022073204806,
+      "note": "base model with its chat template: a secondary number, reported alongside and post hoc; it is not part of the promotion rule and cannot change the decision (D-11)",
+      "post_hoc": true,
+      "valid_sql_rate": 95.58535903883767
+    }
+  },
+  "simulated": false,
+  "sqlite_version": "3.45.1"
+}
