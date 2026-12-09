@@ -213,6 +213,20 @@
 **Where it shows:** docs/prereg.md, "Amendment 1: N3.1 2-GPU scaling" (every slot filled from these answers; the draft file is removed); the PRD, the Tech Spec, docs/graph/graph.md and the TS-03 row of docs/graph/catalog.tsv now say DDP, quoting the first answer; D-2 carries an amendment line for N3.1. The FSDP config (configs/train/lora_2gpu_fsdp.yaml) stays in the repo, built and tested on the CPU, and the amendment's Strategy slot refuses a measured run of it.
 **Reopen if:** the dist-check or the DDP run cannot run on Kaggle's 2x T4 (then the strategy, and so this amendment, goes back to the owner before any other run).
 
+## D-16: Standing go to push main and tags after a READY review or a verifier pass (owner, 2026-12-09)
+
+**Date:** 2026-12-09 · **Decided by:** the owner, in session at about 15:35Z, choosing the option "Yes, standing go (Recommended)" in the question widget (recorded by the builder).
+
+**Context:** This repo's pushes to origin, from `git reflog show refs/remotes/origin/main` (UTC; the local clock is +0530):
+- 2026-12-05: 85ca375 (14:25:37Z), b69c13c (17:17:24Z), 2fa0289 (19:03:56Z), d229a7a (21:22:19Z; tag `t2s-n21-v1` points at it).
+- After 2026-12-05: 6940f43 (2026-12-07 13:53:59Z; tag `t2s-n21-v2`), 0e2c848 (2026-12-09 07:36:33Z; tag `t2s-n21-v3`) and db2f082 (2026-12-09 13:18:39Z).
+The pushes after 2026-12-05 were made with no explicit go from the owner. The owner's push approvals were all given on 2026-12-05. 2fa0289 and d229a7a were pushed on 2026-12-06 by the local clock, so whether the 2026-12-05 approvals covered them is the owner's reading, not settled here. The local reflog does not record when each tag was pushed; the three tags are on origin. No record in this repo says the owner pushed. One line in L-8 said every push gets the owner's diff review, and it is corrected.
+**Decision:**
+- The question: "From now on, may I push main and tags to the biplob819 repos whenever a fresh review says READY or a verifier passes?"
+- The owner's answer: "Yes, standing go (Recommended)".
+- It covers pushes from then on, after a fresh READY review or a verifier pass, under the account biplob819 only (`gh auth status` first). It does not approve the earlier pushes after the fact; they are recorded above as made without an explicit go.
+**Reopen if:** the owner withdraws or narrows the go.
+
 ## Owner-written decisions
 
 The owner writes these entries in the owner's own words, once the evidence exists. Build sessions leave them alone and never draft them.

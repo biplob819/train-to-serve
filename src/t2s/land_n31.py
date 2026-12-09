@@ -271,6 +271,8 @@ def _run_problems(label: str, ts, cfg: dict, expect: Expect) -> list[str]:
         for key in ("peak_mem_alloc_mb", "peak_mem_reserved_mb"):
             if not n21._num(r.get(key), positive=True):
                 p.append(f"{w} rank {i} {key} is {r.get(key)!r}, expected a positive number")
+        if r.get("omp_num_threads") != "1":  # the notebook sets it for both runs (pre-run review minor 2)
+            p.append(f"{w} rank {i} omp_num_threads is {r.get('omp_num_threads')!r}, expected '1'")
     return p
 
 

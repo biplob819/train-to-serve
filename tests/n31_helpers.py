@@ -150,7 +150,8 @@ def fake_run(results: Path, label: str, cfg: dict, *, world: int, s_per_step: fl
               "peak_mem_alloc_mb": 10730.0 + r, "peak_mem_reserved_mb": 13946.0, "memory_probe_peak_mb": 10507.0,
               "consumed_tokens": total // world + (total % world if r == 0 else 0),
               "consumed_padded_tokens": padded // world + (padded % world if r == 0 else 0),
-              "label_tokens": 500, "collator_tokens": total // world + 100} for r in range(world)]
+              "label_tokens": 500, "collator_tokens": total // world + 100, "omp_num_threads": "1",
+              "torch_num_threads": 1} for r in range(world)]
     summary = {
         "run_id": run_id, "adapter_id": f"{run_id}-step{steps}", "adapter_sha256": "ab" * 32,
         "adapter_size_mb": 70.49, "model": cfg["model"]["name"], "model_revision": cfg["model"].get("revision"),

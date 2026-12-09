@@ -220,8 +220,23 @@ def breaks() -> list[Break]:
                           ("baseline-one-gpu", "CUDA_VISIBLE_DEVICES=0 {PY} -m t2s train", "{PY} -m t2s train"),
                           ("torchao-removed", "{PY} -m pip uninstall -y -q torchao", "true"),
                           ("prefix", "--out {out} --prefix n31", "--out {out}"),
-                          ("stale", "    if stale := stale_outputs():", "    if False:")):
+                          ("stale", "    if stale := stale_outputs():", "    if False:"),
+                          # pre-run review of t2s-n31-v1: B1 (stop every worker, bounded pipe wait), M1, minors 2, 3
+                          ("scan-tree", "seen |= _descendants(p.pid)", "seen |= set()"),
+                          # the reviewed bug: only the step's own process group is signalled (the SIGKILL in
+                          # _stop is doubled by run()'s final kill on purpose, so a break of either alone survives)
+                          ("signal-every-process", "own = os.getpgid(0)", "own = os.getpgid(0); pids = set()"),
+                          ("pipe-wait-bounded", "end = time.time() + PIPE_JOIN_S", "end = time.time() + 3600"),
+                          ("overrun-raises", "    if over:", "    if False:"),
+                          ("clone-outside", r'CLONE_DIR = \"/tmp/t2s-clone\"', r'CLONE_DIR = \"/kaggle/working\"'),
+                          ("prereg-sha", "assert got == PREREG_SHA256", "assert got or PREREG_SHA256"),
+                          ("omp-one", r'OMP_NUM_THREADS\"] = \"1\"', r'OMP_NUM_THREADS\"] = \"4\"')):
         add(_b(f"N-{key}", NB, old, new, NB_T))
+    add(_b("L-omp-num-threads", L, '        if r.get("omp_num_threads") != "1":', '        if False:', LAND_T))
+    add(_b("T-omp-recorded", TR, '"omp_num_threads": os.environ.get("OMP_NUM_THREADS")', '"omp_num_threads": "1"',
+           PIPE_T))
+    add(_b("DC-lora-before-pg", "src/t2s/distcheck.py",
+           '    lora_params = dist.lora_param_count(model_config(cfg), cfg["lora"])\n', "    lora_params = None\n", DIST_T))
     return out
 
 

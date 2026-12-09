@@ -25,16 +25,18 @@ def run(tmp_path_factory):
     c2 = h.tiny_config(tmp, h.CFG_DDP, "tiny_ddp.yaml")
     results = tmp / "results"
     env = h.env(tmp, CUDA_VISIBLE_DEVICES="0,1")
+    env.pop("OMP_NUM_THREADS", None)  # torchrun then sets 1 for its workers; the 1-process run records its own value
     common = ["--data", str(data), "--results", str(results), "--registry", str(results / "registry.sqlite")]
     dc = h.run_t2s(["launch", "--nproc", "2", "--", "dist-check", "--config", str(c2), "--out",
                     str(results / "dist_check.json")], tmp, env)
     tr2 = h.run_t2s(["launch", "--nproc", "2", "--", "train", "--config", str(c2), "--label", "run-2gpu", "--out",
                      str(tmp / "w2"), *common], tmp, env)
     tr1 = h.run_t2s(["train", "--config", str(c1), "--label", "run-1gpu", "--out", str(tmp / "w1"), *common], tmp,
-                    {**env, "CUDA_VISIBLE_DEVICES": "0"})
+                    {**env, "CUDA_VISIBLE_DEVICES": "0", "OMP_NUM_THREADS": "2"})
     rep = h.run_t2s(["scaling-report", "--results", str(results), "--config-one", str(c1), "--config-two", str(c2)],
                     tmp, env)
-    return {"tmp": tmp, "results": results, "c1": c1, "c2": c2, "dc": dc, "tr2": tr2, "tr1": tr1, "rep": rep}
+    return {"tmp": tmp, "results": results, "c1": c1, "c2": c2, "dc": dc, "tr2": tr2, "tr1": tr1, "rep": rep,
+            "omp": "2"}
 
 
 def _summary(run, label):
@@ -95,7 +97,12 @@ def test_per_rank_records_and_one_registry_written_by_rank_0(run):
     assert [r["rank"] for r in s2["ranks"]] == [0, 1] and [r["local_rank"] for r in s2["ranks"]] == [0, 1]
     for r in s2["ranks"]:
         assert set(r) >= {"device", "gpu_name", "peak_mem_alloc_mb", "peak_mem_reserved_mb", "memory_probe_peak_mb",
-                          "consumed_tokens", "consumed_padded_tokens", "label_tokens", "collator_tokens"}
+                          "consumed_tokens", "consumed_padded_tokens", "label_tokens", "collator_tokens",
+                          "omp_num_threads", "torch_num_threads"}
+        assert r["omp_num_threads"] == "1", "torchrun's workers run with OMP_NUM_THREADS=1"
+        assert isinstance(r["torch_num_threads"], int) and r["torch_num_threads"] >= 1
+    for r in _summary(run, "run-1gpu")["ranks"]:
+        assert r["omp_num_threads"] == run["omp"] and isinstance(r["torch_num_threads"], int)
     con = sqlite3.connect(f"file:{run['results'] / 'registry.sqlite'}?mode=ro", uri=True)
     rows = con.execute("select run_id, gpus, dist_backend from train_runs order by run_id").fetchall()
     con.close()

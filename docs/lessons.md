@@ -78,7 +78,7 @@
 **Control:**
 - Every test command (gates.tsv, CI, and so proofs-run) runs with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` and names any needed plugin with `-p` (inference-bench: `-p pytest_asyncio.plugin`).
 - The `conftest` gate and the harness test fail on any `pytest11` in pyproject.toml.
-- The bar for the gates is honest mistakes and cheap shortcuts. Code written to forge results is for diff review, which every push gets from the owner.
+- The bar for the gates is honest mistakes and cheap shortcuts. Code written to forge results is for diff review, which a push gets only with the owner's go (corrected 2026-12-09: the pushes after 2026-12-05 went out without an explicit go, D-16).
 
 ## L-9: Review the run before spending the GPU hours
 
@@ -180,3 +180,22 @@ It also found:
 - A test of a required-key list holds its own literal list (tests/test_n31_land.py `SESSION_REQUIRED`), so shrinking the code's tuple fails a test.
 - A tamper test asserts the message of the check it targets (a prefix such as `train_summary run-2gpu steps`), and where two checks overlap, a case is built that only one of them sees (tokens moved between steps keep every sum; configs that differ outside the distribution keys while each summary matches its own config).
 - Every new guard is in the break script before the node converges, and the counts quoted in RUN-STATE come from its final full pass with the log path.
+
+## L-19: Killing the step's process group did not stop torchrun's workers (N3.1 pre-run review B1)
+
+**What happened:** The pre-run review of `t2s-n31-v1` (3a44126, 2026-12-09) came back NOT READY on one blocker. The N3.1 notebook's `run()` stopped an overrunning step with `os.killpg(p.pid, SIGKILL)` and then read the step's stdout to the end. torch 2.11 starts torchrun's workers with `start_new_session=True` (torch/distributed/elastic/multiprocessing/subprocess_handler/subprocess_handler.py:66). They are not in the step's process group, so they survived the kill and held the pipe. The reviewer's probe (a `torch.distributed.run` launch of two sleeping workers, killed after 8 s) blocked until the workers ended on their own. On Kaggle, a hung NCCL step would have held the notebook until the 12-hour limit: no zip, no session record, and about 12 hours of quota gone. The CPU suite never ran `run()` over a real torchrun launch, so nothing showed it.
+**Why:** The kill was written for N2.1's one-process steps, where the process group is the whole step. Nobody checked how torchrun starts its workers in the installed torch.
+**Control:**
+- `run()` keeps a list of every process under the step, refreshed each second while the tree is whole. On overrun it sends SIGTERM to all of them (and to each one's own group), waits up to `KILL_GRACE_S` = 30 s, then sends SIGKILL to every one, including any that appeared meanwhile. After any step it kills what is left. It finds the processes with psutil and falls back to `ps`.
+- The pipe is read in a thread, and the wait for it after the step ends is bounded (`PIPE_JOIN_S`), so an orphan holding it can never block the notebook.
+- tests/test_n31_notebook.py runs `run()` on a real `torch.distributed.run` launch whose workers sleep, including workers that ignore SIGTERM and the `ps` fallback. It checks that `run()` returns within the budget plus the grace, with no worker left. It also covers a step that exits while an orphan holds its pipe. Breaks: `N-scan-tree`, `N-kill-every-process`, `N-pipe-wait-bounded`, `N-overrun-raises`.
+- For any launcher that spawns processes, ask how it starts its children in the installed version, and test the kill on that launcher, not on a shell stand-in.
+
+## L-20: The notebook cloned the repo into the folder Kaggle saves (N3.1 pre-run review M1; voice-rag-reference L-18)
+
+**What happened:** The same review found the N3.1 notebook cloning train-to-serve into `/kaggle/working/train-to-serve`. Kaggle saves everything in `/kaggle/working` as the version's output, so the saved output would have held a second, unchecked copy of `results/` and the repo's `.git` next to `n31_results.zip`. That copy would never have gone through `t2s land`. voice-rag-reference found the same thing after its N1.1 run (its L-18). The N2.1 notebook, which has already run, does the same; its saved output on Kaggle holds its clone. It is left as it is, because the node is closed and no test needs it changed. Removing that output on Kaggle is the owner's call.
+**Why:** The review of what goes into the zip never asked what else Kaggle saves from the working folder.
+**Control:**
+- The notebook clones into `CLONE_DIR = "/tmp/t2s-clone"`. Only the two zips and `WORK` (`/kaggle/working/n31`: the adapters and checkpoints, which are wanted in the saved output and never go into git) are left in `/kaggle/working`. `stale_outputs` checks the clone folder as well.
+- tests/test_n31_notebook.py `test_the_clone_is_made_outside_the_saved_working_dir` checks the setting. `test_a_run_leaves_no_clone_and_no_git_in_the_saved_working_dir` runs every cell end to end, with the notebook's own paths moved under a temp folder, a local remote at the tag, a stand-in kernel Python and nvidia-smi. It runs once clean, once with a failed training step and once with an unreviewed prereg, and checks that no `.git` and no `results/` is in the saved folder. Putting the clone back under `/kaggle/working` fails both tests (break `N-clone-outside`).
+- After the Kaggle run, list the version's saved output before calling the run clean, and treat any file there other than the zips and `n31/` as a finding.

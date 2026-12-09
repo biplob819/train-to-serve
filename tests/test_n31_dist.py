@@ -55,6 +55,34 @@ def test_the_dist_check_times_out_a_hung_collective_well_inside_its_notebook_bud
     assert budget and distcheck.CHECK_TIMEOUT_S * 2 <= int(budget.group(1)) * 60
 
 
+def test_the_dist_check_sizes_the_lora_before_the_process_group_starts(monkeypatch, tmp_path):
+    """Review minor 5: the LoRA size needs the model's config from the Hub. Fetched between collectives, a slow fetch
+    on one rank would hold the other in NCCL; it is fetched first, before train.train starts the process group."""
+    from t2s import distcheck
+
+    _, ddp, _ = _cfgs()
+    calls = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_model_config(cfg):
+        calls.append(("model_config", __import__("torch").distributed.is_initialized()))
+        return {"hidden_size": 8}
+
+    def fake_train(*a, **k):
+        calls.append(("train", None))
+        raise Stop
+
+    monkeypatch.setattr(distcheck, "model_config", fake_model_config)
+    monkeypatch.setattr(distcheck.dist, "lora_param_count", lambda mc, lora: 123)
+    monkeypatch.setattr(distcheck.dist, "check_world", lambda *a: None)
+    monkeypatch.setattr(distcheck.train, "train", fake_train)
+    with pytest.raises(Stop):
+        distcheck.run(ddp, tmp_path)
+    assert calls == [("model_config", False), ("train", None)]
+
+
 def test_ddp_settings_are_explicit_and_fsdp_uses_activation_checkpointing_in_its_config():
     _, ddp, fsdp = _cfgs()
     assert ddp["dist"] == {"backend": "nccl", "find_unused_parameters": False, "timeout_s": 600}

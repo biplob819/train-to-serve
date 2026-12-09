@@ -1,6 +1,6 @@
 # N3.1 run state
 
-**Now:** built on the CPU, with the owner's answers in (D-15: DDP only, Qwen2.5-1.5B-Instruct, the recommended settings) and the amendment filled in docs/prereg.md. Tagged `t2s-n31-v1` locally, not pushed. Next: a fresh pre-run review (L-9) of the tag; then, with the owner's go, the push of the branch and tag and one saved Kaggle version (Save Version → Save & Run All). No Kaggle time spent.
+**Now:** the fixes from the pre-run review of `t2s-n31-v1` (NOT READY: B1, M1 and minors 2, 3 and 5) are built. The local tag `t2s-n31-v1` has been moved to the fix commit; it was never pushed. Next: a fresh pre-run review (L-9) of the moved tag. On READY, D-16's standing go covers pushing main and the tag, then one saved Kaggle version (Save Version → Save & Run All). No Kaggle time spent.
 
 ## History
 - 2026-12-09: node started from main at db2f082 (N2.1 green). CPU experiments on Kaggle's library versions (scratch venv: python 3.13, torch 2.11.0, transformers 5.20.2, peft 0.21.2, accelerate 1.15.0) and on this suite's (spec.md, "DDP, FSDP..."): 2 gloo processes with accumulation 1 and 1 process with accumulation 2 consume the same micro-batches and log bit-identical losses inside an epoch; the Trainer ignores an FSDP config on this CPU and wraps DDP silently; FSDP2 `fully_shard` with a CPU mesh runs a frozen fp16 base with fp32 LoRA.
@@ -17,3 +17,12 @@
   - The logs are in the session scratchpad (`ts-n31/mut-run-1.log`, `ts-n31/mut2`, `ts-n31/mut-final.log`).
 - 2026-12-09: the suite gave 1246 passed, 1 skipped in about 99 s, and ruff passed. TS-03 stays building: its contract proof needs the measured run.
 - 2026-12-09: the owner answered OD-1 to OD-10 at about 15:45Z with the recommended option of each (D-15, the questions and answers word for word). The amendment is filled in docs/prereg.md and docs/prereg-n31-draft.md is removed. The PRD, the Tech Spec, the graph and the TS-03 row are amended to DDP, quoting the answer, and D-2 is amended for N3.1. From the pre-run list: the dist-check now has its own 120 s NCCL timeout (`distcheck.CHECK_TIMEOUT_S`), well inside its 10-minute budget, and a test plus a 124th break cover it. The guard tests check refusals against a prereg without the amendment; the guards resolve the root at call time for this. Full break pass after these edits: 124 of 124 caught, 0 survived, 0 errors, 0 timeouts (log `ts-n31/mut-od2.log` in the session scratchpad).
+- 2026-12-09: the pre-run review of `t2s-n31-v1` (3a44126) came back NOT READY.
+  - B1: `run()`'s `os.killpg` did not reach torchrun's workers, because torch 2.11 starts them with `start_new_session=True`. They held the pipe, so a hung step would have blocked the notebook until Kaggle's 12-hour limit (L-19).
+  - M1: the clone was inside `/kaggle/working` (L-20).
+  - Minors 2, 3 and 5 were taken. Minors 1, 6 and 7 are written into spec.md ("For the write-up").
+  - The pushes were reviewed against `git reflog show refs/remotes/origin/main`, and the owner's standing go of about 15:35Z is recorded (D-16).
+  - Tests first: 19 new or changed cases fail on 3a44126. That is 13 in tests/test_n31_notebook.py (the 4 hung-torchrun cases took about 46 s, waiting on the workers; both orphan cases blocked 45 s; the clone was saved with its .git; no prereg sha check; no OMP setting), 4 in tests/test_n31_land.py, 1 in tests/test_n31_dist.py and 1 in tests/test_n31_pipeline.py. Logs: `ts-n31/rev-tests-first.log` and `ts-n31/rev-tests-first-2.log` in the session scratchpad.
+  - 11 new breaks (`N-scan-tree`, `N-signal-every-process`, `N-pipe-wait-bounded`, `N-overrun-raises`, `N-clone-outside`, `N-prereg-sha`, `N-omp-one`, `L-omp-num-threads`, `T-omp-recorded`, `DC-lora-before-pg`, and the earlier `D-dist-check-timeout`). A first form of the kill break, which removed `_stop`'s SIGKILL, survived: `run()`'s final kill covers the same processes by design. It was replaced by a break that reproduces the reviewed bug.
+  - Suite: 1266 passed, 1 skipped in 143 s. Ruff passed.
+  - Full break pass after the fixes: 134 of 134 caught, 0 survived, 0 errors, 0 timeouts. Log: `ts-n31/mut-rev-full.log` in the session scratchpad.

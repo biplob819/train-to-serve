@@ -3,10 +3,16 @@ clean /kaggle/working, Save & Run All, one wrapper for every step, the FAILED ba
 two GPUs for the 2-GPU steps and one for the baseline, dist-check before any training, and the order of the steps."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import os
 import re
 import shlex
+import subprocess
+import sys
+import time
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -43,6 +49,7 @@ def _helpers(tmp_path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.REPO, mod.OUTDIR, mod.WORK = str(tmp_path / "repo"), str(tmp_path / "out"), str(tmp_path / "work")
+    mod.CLONE_DIR = str(tmp_path)
     (tmp_path / "out").mkdir()
     return mod
 
@@ -233,3 +240,262 @@ def test_an_hf_token_is_optional_and_never_printed():
     code = _code()
     assert "UserSecretsClient().get_secret(\"HF_TOKEN\")" in code
     assert "print(token" not in code and "print(os.environ[\"HF_TOKEN\"]" not in code
+
+
+
+# ---------- B1 (pre-run review of t2s-n31-v1): a hung step is stopped with every torchrun worker ----------
+# torch 2.11 starts torchrun's workers with start_new_session=True, so killing the step's process group leaves them
+# running with the stdout pipe open: the notebook then blocks until Kaggle's 12-hour limit, with no zip.
+
+WORKER = """
+import os, signal, sys, time
+if sys.argv[2] == "ignore-term":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print(f"worker rank {os.environ.get('RANK')} up {sys.argv[1]}", flush=True)
+time.sleep(45)
+"""
+
+
+def _survivors(marker: str) -> list[str]:
+    out = subprocess.run(["ps", "-A", "-o", "pid=,stat=,command="], capture_output=True, text=True, check=False).stdout
+    return [ln for ln in out.splitlines() if marker in ln and "ps -A" not in ln and " Z" not in f" {ln.split()[1]}"]
+
+
+def _wait_gone(marker: str, within: float = 5.0) -> list[str]:
+    end = time.time() + within
+    while (left := _survivors(marker)) and time.time() < end:
+        time.sleep(0.2)
+    return left
+
+
+def _cleanup(marker: str) -> None:
+    subprocess.run(["pkill", "-9", "-f", marker], capture_output=True, check=False)
+
+
+@pytest.mark.parametrize(("finder", "workers"), [("psutil", "exit-on-term"), ("psutil", "ignore-term"),
+                                                  ("ps", "ignore-term")])
+def test_a_hung_torchrun_step_is_stopped_with_every_worker_within_budget_and_grace(tmp_path, monkeypatch, workers,
+                                                                                    finder):
+    if finder == "ps":
+        monkeypatch.setitem(sys.modules, "psutil", None)  # the fallback when psutil is not installed
+    ns = _helpers(tmp_path)
+    ns.BUDGET_MIN["dist-check"] = 0.12  # 7.2 s: torchrun and both workers are up by then
+    ns.KILL_GRACE_S = 2
+    marker = f"t2s-hung-{uuid.uuid4().hex[:12]}"
+    script = tmp_path / "worker.py"
+    script.write_text(WORKER)
+    cmd = (f"{shlex.quote(sys.executable)} -m torch.distributed.run --standalone --nproc_per_node 2 --max-restarts 0 "
+           f"--local-addr 127.0.0.1 {shlex.quote(str(script))} {marker} {workers}")
+    start = time.time()
+    try:
+        with pytest.raises(RuntimeError, match="over its budget"):
+            ns.run("dist-check", cmd, cwd=str(tmp_path))
+        took = time.time() - start
+        tail = "\n".join(ns.TAIL)
+        assert f"worker rank 0 up {marker}" in tail and f"worker rank 1 up {marker}" in tail, tail
+        assert took < 7.2 + 2 + 15, f"run() took {took:.1f} s: it waited on the workers"
+        assert _wait_gone(marker) == [], "a torchrun worker survived the step"
+        assert ns.STEPS["dist-check"] > 0
+    finally:
+        _cleanup(marker)
+
+
+ORPHAN = """
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-c", "import time; print('orphan up', flush=True); time.sleep(45)", sys.argv[1]],
+                 start_new_session=True)
+time.sleep(float(sys.argv[2]))
+print("parent done", flush=True)
+"""
+
+
+@pytest.mark.parametrize("linger", [0.0, 3.0])
+def test_a_step_that_exits_while_an_orphan_holds_its_pipe_returns_without_waiting(tmp_path, linger):
+    """The step's own process exits 0, but a child in its own session keeps the stdout pipe open. run() must come
+    back within its bounded pipe wait; an orphan it saw while the step ran is killed."""
+    ns = _helpers(tmp_path)
+    ns.PIPE_JOIN_S = 2
+    marker = f"t2s-orphan-{uuid.uuid4().hex[:12]}"
+    script = tmp_path / "orphan.py"
+    script.write_text(ORPHAN)
+    start = time.time()
+    try:
+        ns.run("prep", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} {marker} {linger}", cwd=str(tmp_path))
+        took = time.time() - start
+        assert took < linger + 2 + 8, f"run() took {took:.1f} s: it blocked on the orphan's pipe"
+        if linger:
+            assert _wait_gone(marker) == [], "an orphan seen during the step survived it"
+    finally:
+        _cleanup(marker)
+
+
+def test_a_step_that_finishes_in_budget_is_unchanged(tmp_path):
+    ns = _helpers(tmp_path)
+    ns.run("prep", "echo one; echo two", cwd=str(tmp_path))
+    assert list(ns.TAIL)[-2:] == ["one", "two"]
+    with pytest.raises(RuntimeError, match="exit 3"):
+        ns.run("prep", "exit 3", cwd=str(tmp_path))
+
+
+def test_the_kill_settings_are_bounded_and_documented():
+    ns_src = _cells()[1][0]
+    assert re.search(r"^KILL_GRACE_S = 30\b", ns_src, re.MULTILINE)
+    assert re.search(r"^PIPE_JOIN_S = \d+\b", ns_src, re.MULTILINE)
+    assert "start_new_session=True" in ns_src and "children(recursive=True)" in ns_src
+    assert "L-19" in ns_src
+
+
+# ---------- M1: the clone is never saved as the kernel's output (voice-rag-reference L-18; here L-20) ----------
+
+SAVED_OK = {"n31_results.zip", "n31_adapters.zip"}  # what a run may leave in /kaggle/working, besides WORK
+
+
+def test_the_clone_is_made_outside_the_saved_working_dir():
+    """Kaggle saves everything in /kaggle/working as the version's output. A clone there would publish a second,
+    unchecked copy of results/ and the repo's .git beside the zip (voice-rag-reference L-18)."""
+    src = _cells()[1][0]
+    ns: dict = {}
+    for name in ("CLONE_DIR", "REPO", "OUTDIR", "WORK"):
+        m = re.search(rf"^{name} = (.+?)(\s+#.*)?$", src, re.MULTILINE)
+        assert m, name
+        ns[name] = eval(m.group(1), {}, dict(ns))  # literal strings and f-strings of the names above
+    assert ns["OUTDIR"] == "/kaggle/working" and ns["CLONE_DIR"] == "/tmp/t2s-clone"
+    assert ns["REPO"] == "/tmp/t2s-clone/train-to-serve" and ns["WORK"] == "/kaggle/working/n31"
+    assert os.path.commonpath([ns["OUTDIR"], ns["REPO"]]) != ns["OUTDIR"], "the clone must not be under /kaggle/working"
+    assert "L-20" in src
+
+
+def _fake_tools(tmp: Path, remote: Path) -> dict[str, str]:
+    """nvidia-smi and a kernel Python that records each call and stands in for every t2s step (failing the one
+    FAKE_FAIL names); `t2s bundle` and short `-c` checks run for real."""
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    smi = bin_dir / "nvidia-smi"
+    smi.write_text("#!/bin/sh\necho 'NVIDIA-SMI 550.0  Driver Version: 550.0  CUDA Version: 12.4'\n")
+    py = bin_dir / "kernel-python"
+    impl = tmp / "kernel_python_impl.py"
+    py.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(impl))} "$@"\n')
+    impl.write_text(f"""import json, os, subprocess, sys
+args = sys.argv[1:]
+line = " ".join(args)
+with open(os.environ["FAKE_CALLS"], "a") as f:
+    f.write(json.dumps(args) + "\\n")
+fail = os.environ.get("FAKE_FAIL")
+if fail and fail in line:
+    print("fake failure in", fail, flush=True)
+    sys.exit(1)
+if args[:3] == ["-m", "t2s", "bundle"]:
+    sys.exit(subprocess.call([{sys.executable!r}, *args]))
+if args[:2] == ["-m", "pip"] or args[:1] == ["-c"]:
+    sys.exit(0)
+def opt(name):
+    return args[args.index(name) + 1] if name in args else None
+os.makedirs("results/n31", exist_ok=True)
+if "dist-check" in args:
+    os.makedirs(opt("--work"), exist_ok=True)
+    json.dump({{"ok": True}}, open("results/n31/dist_check.json", "w"))
+elif "train" in args:
+    os.makedirs(f"results/n31/runs/{{opt('--label')}}", exist_ok=True)
+    json.dump({{"label": opt("--label")}}, open(f"results/n31/runs/{{opt('--label')}}/train_summary.json", "w"))
+    os.makedirs(f"{{opt('--out')}}/adapter", exist_ok=True)
+    open(f"{{opt('--out')}}/adapter/adapter_model.safetensors", "wb").write(b"w")
+    os.makedirs(opt("--checkpoints"), exist_ok=True)
+elif "scaling-report" in args:
+    json.dump({{"efficiency": 0.9, "verdict": "PASS", "runs": {{}}}}, open("results/n31/scaling.json", "w"))
+""")
+    for f in (smi, py):
+        f.chmod(0o755)
+    return {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_CALLS": str(tmp / "calls.jsonl"),
+            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{remote.as_uri()}.insteadOf",
+            "GIT_CONFIG_VALUE_0": "https://github.com/biplob819/train-to-serve", "PY": str(py)}
+
+
+def _remote(tmp: Path, prereg: str) -> Path:
+    remote = tmp / "remote"
+    (remote / "docs").mkdir(parents=True)
+    (remote / "docs" / "prereg.md").write_text(prereg)
+    (remote / "results" / "n21").mkdir(parents=True)
+    (remote / "results" / "n21" / "README").write_text("committed results live in the clone\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+           "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "fixture"], ["tag", "t2s-n31-v1"]):
+        subprocess.run([*git, *args], cwd=remote, env=env, check=True, capture_output=True)
+    return remote
+
+
+def run_notebook(tmp: Path, monkeypatch, fail: str = "", prereg: str | None = None):
+    """Every code cell after the helpers, in order, as Save & Run All would, with /kaggle/working, the clone folder
+    and the GPU tools swapped for local stand-ins. No cell may raise."""
+    import torch
+
+    prereg = (ROOT / "docs" / "prereg.md").read_text() if prereg is None else prereg
+    remote = _remote(tmp, prereg)
+    env = _fake_tools(tmp, remote)
+    py = env.pop("PY")
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("FAKE_FAIL", fail)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    for k in ("CUDA_DEVICE_ORDER", "CUDA_VISIBLE_DEVICES", "TOKENIZERS_PARALLELISM", "OMP_NUM_THREADS"):
+        monkeypatch.setenv(k, os.environ.get(k, ""))  # the helpers cell sets them; restored after the test
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    out, clone = tmp / "kaggle-working", tmp / "clone"
+    out.mkdir()
+    # The notebook's own folders, moved under tmp: a clone the notebook puts in /kaggle/working lands in `out`.
+    cells = [src.replace("/kaggle/working", str(out)).replace("/tmp/t2s-clone", str(clone))
+             for src, kind in _cells() if kind == "code"]
+    ns: dict = {}
+    exec(compile(cells[0], "cell helpers", "exec"), ns)  # noqa: S102 - our own notebook
+    ns["PY"] = py
+    for n, src in enumerate(cells[1:], start=2):
+        src = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith(("!", "%")))
+        exec(compile(src, f"cell {n}", "exec"), ns)  # noqa: S102 - our own notebook; no cell may raise
+    return ns, out
+
+
+@pytest.mark.parametrize("fail", ["", "lora_2gpu_ddp.yaml --data", "prereg"])
+def test_a_run_leaves_no_clone_and_no_git_in_the_saved_working_dir(tmp_path, monkeypatch, fail):
+    prereg = None
+    if fail == "prereg":
+        prereg = (ROOT / "docs" / "prereg.md").read_text().replace("70%", "60%")
+    ns, out = run_notebook(tmp_path, monkeypatch, fail="" if fail == "prereg" else fail, prereg=prereg)
+    saved = sorted(p.relative_to(out).as_posix() for p in out.rglob("*"))
+    assert not [p for p in saved if ".git" in p.split("/") or "results" in p.split("/")], saved
+    assert {p.split("/")[0] for p in saved} <= SAVED_OK | {"n31"} and "n31_results.zip" in saved, saved
+    assert (Path(ns["REPO"]) / ".git").is_dir(), "the clone itself is still made, outside the saved folder"
+    with zipfile.ZipFile(out / "n31_results.zip") as z:
+        session = json.loads(z.read("n31/session.json"))
+        assert all(n.startswith("n31/") for n in z.namelist())
+    want = {"": None, "lora_2gpu_ddp.yaml --data": "train-2gpu", "prereg": "setup"}[fail]
+    assert session["failed_step"] == want, session["error"]
+    if fail == "prereg":
+        assert "sha256" in session["error"] and ns["PREREG_SHA256"] in session["error"]
+        f = tmp_path / "calls.jsonl"
+        calls = [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+        installs = [c for c in calls if c[:3] in (["-m", "pip", "install"], ["-m", "pip", "uninstall"])]
+        steps = [c for c in calls if c[:2] == ["-m", "t2s"] and c[2] != "bundle"]
+        assert installs == [] and steps == [], "nothing is installed or run on an unreviewed prereg"
+        assert any(c[:3] == ["-m", "t2s", "bundle"] for c in calls), "the record is still zipped"
+    else:
+        assert session["prereg_sha256"] == ns["PREREG_SHA256"]
+
+
+# ---------- minors 2 and 3 of the review ----------
+
+def test_the_notebook_pins_the_reviewed_prereg_sha256():
+    m = re.search(r'^PREREG_SHA256 = "([0-9a-f]{64})"', _cells()[1][0], re.MULTILINE)
+    assert m, "the helpers cell pins the prereg's sha256"
+    committed = hashlib.sha256((ROOT / "docs" / "prereg.md").read_bytes()).hexdigest()
+    assert m.group(1) == committed == "cbdf5388b93d508d9f7132915b8cf2bebcf851880a9fef2d177477a631da50fc"
+    setup = next(src for src, kind in _cells() if kind == "code" and "def setup(" in src)
+    clone_at, check_at = setup.index("git clone"), setup.index("PREREG_SHA256")
+    assert clone_at < check_at < setup.index("pip install"), "checked right after the clone, before any install"
+
+
+def test_omp_num_threads_is_one_for_every_step():
+    """torchrun sets OMP_NUM_THREADS=1 for its workers when it is unset; the 1-GPU run would get the default. Both
+    runs get 1, set once for the whole session."""
+    assert re.search(r'^os\.environ\["OMP_NUM_THREADS"\] = "1"', _cells()[1][0], re.MULTILINE)
+    assert "OMP_NUM_THREADS=" not in _code().replace('os.environ["OMP_NUM_THREADS"] = "1"', "")

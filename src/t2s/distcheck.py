@@ -123,6 +123,9 @@ def run(cfg: dict, work: Path | None = None) -> dict:
     work = Path(work) if work else Path(tempfile.gettempdir()) / f"t2s-dist-check-{os.getppid()}"
     tiny = tiny_config(cfg)
     problems: list[str] = []
+    # The model's config may come from the Hub: fetched here, before train.train starts the process group, a slow
+    # fetch on one rank never holds the other inside a collective (pre-run review minor 5).
+    lora_params = dist.lora_param_count(model_config(cfg), cfg["lora"])
 
     reg = Registry(work / "registry.sqlite") if w.main else None
     try:
@@ -139,7 +142,6 @@ def run(cfg: dict, work: Path | None = None) -> dict:
     if w.main and steps != CHECK_STEPS:
         problems.append(f"the tiny run trained {steps} steps, expected {CHECK_STEPS}")
 
-    lora_params = dist.lora_param_count(model_config(cfg), cfg["lora"])
     allreduce = _allreduce(lora_params, device, cuda)
     if not allreduce["sum_ok"]:
         problems.append("all-reduce (sum) gave a wrong result on at least one rank")

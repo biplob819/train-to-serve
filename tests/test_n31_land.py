@@ -264,6 +264,18 @@ def test_every_rank_must_be_a_t4_with_memory_recorded(tmp_path, built):
     assert any("rank 1" in p and "peak_mem_alloc_mb" in p for p in out.problems)
 
 
+@pytest.mark.parametrize("label", ["run-2gpu", "run-1gpu"])
+@pytest.mark.parametrize("value", ["4", None])
+def test_every_rank_must_record_omp_num_threads_1(tmp_path, built, label, value):
+    """Review minor 2: the notebook sets OMP_NUM_THREADS=1 for both runs; a rank that ran with another value (or
+    recorded none) is not this plan's run."""
+    root, expect = built
+    _edit(root / "runs" / label / "train_summary.json", lambda s: s["ranks"][0].update(omp_num_threads=value))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith(f"train_summary {label} rank 0 omp_num_threads ") for p in out.problems), \
+        out.problems
+
+
 def test_samples_from_every_device_are_required(tmp_path, built):
     root, expect = built
     f = root / "runs" / "run-2gpu" / "gpu_samples.jsonl"

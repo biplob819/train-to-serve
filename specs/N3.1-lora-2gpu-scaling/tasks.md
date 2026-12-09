@@ -7,3 +7,4 @@
 5. harness/mutate_n31.py: single-key mutations of the new guards and refusals in a scratch copy, counts recorded in RUN-STATE with the log they come from.
 6. Decision D-14 (the builder's run design), changelog `[N3.1]`, docs/kaggle.md, TS-03 proof cell (row stays `building`).
 7. `node_converge.py N3.1`; commits per step. Not in this session: the pre-run review (L-9), the push, the Kaggle run, landing, the verifier. Done after it: the owner's answers (D-15), the filled amendment, the local tag.
+8. Fixes from the pre-run review of `t2s-n31-v1`, tests first: B1 (every process of an overrun step stopped, a bounded pipe wait; L-19), M1 (the clone outside /kaggle/working; L-20), minors 2, 3 and 5; minors 1, 6 and 7 noted in spec.md for the write-up; D-16 (the standing push go, and the pushes made without a go); the local tag moved; a fresh pre-run review next.

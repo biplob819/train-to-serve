@@ -16,6 +16,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 import subprocess
 import time
 from collections.abc import Callable
@@ -607,6 +608,7 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry | Non
         "collator_tokens_at_probe": pr[1] if pr else None, "consumed_tokens_at_probe": pr[2] if pr else None,
         "consumed_padded_tokens_at_probe": pr[3] if pr else None,
         "step_tokens": {str(k): v for k, v in counts["steps"].items()},
+        "omp_num_threads": os.environ.get("OMP_NUM_THREADS"), "torch_num_threads": torch.get_num_threads(),
     }
     ranks = dist.gather(mine)
 

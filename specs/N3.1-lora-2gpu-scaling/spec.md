@@ -157,6 +157,14 @@ Each has options and the builder's recommendation; none was decided by the build
 - **OD-9 Target loss** (PRD: time and cost to a target loss). (a) A trailing 50-step mean training loss at or below 0.2125: N2.1 run-a's final 0.2024 plus 5%, which both N2.1 runs first reach at step 623. (b) At or below 0.2024 (the final value; reached at step 646, on a noisy plateau). (c) None: report the time to 1,000 steps only. *Recommended: (a),* reported, not a pass or fail threshold.
 - **OD-10 When, and how many Kaggle hours.** (a) Run before 2026-12-12, capped at one session (6.25 h by the step budgets, about 1.9 h expected). (b) Wait until inference-bench's N3.1 hours are spent. *Recommended: (a).* It is under 10% of the week's quota and finishes before inference-bench's window opens.
 
+## For the write-up (pre-run review of t2s-n31-v1, minors with no code change)
+These go into the N3.1 page and case study as stated limits:
+- **Checkpoint saves sit inside the steady window (minor 1).** Both runs save a checkpoint every 250 steps, which puts saves at steps 250, 500 and 750 inside steps 26 to 1,000. N2.1 did the same. The save time counts in both R_2 and R_1. The write-up says so and gives the save times if the run files show them.
+- **Losses will not match bit for bit (minor 6).** On the CPU with gloo, 2 ranks and 1 rank with accumulation 2 logged identical losses. On CUDA, the all-reduce's reduction order and fp16 arithmetic differ between the runs, so the loss curves agree only closely. Comparability rests on the per-step token counts, which must be identical, and never on the losses.
+- **A guard trip lands partial with no verdict (minor 7).** If a run stops on a guard (non-finite loss, projected over budget, a world-size or wrapper mismatch), it writes no train summary. The session then lands partial, the scaling report gives no E and no PASS or FAIL, and the page publishes it as a failed run (L-15). Nothing is extrapolated from the steps that ran.
+
+The review's fixes that did change code: B1 and M1 (L-19, L-20), plus minors 2 (`OMP_NUM_THREADS=1` for both runs, recorded per rank and checked by the landing), 3 (setup checks the prereg's sha256 against `PREREG_SHA256` before any install) and 5 (the dist-check reads the model config for the LoRA size before the process group starts).
+
 ## Rejected alternatives
 - HF `accelerate launch` with a config file instead of torchrun: one more file to keep in step, for the same single-node launch.
 - `torch.multiprocessing.spawn` inside `t2s train`: the notebook's process-group kill, and torchrun's teardown of every worker when one fails, are simpler with one launcher process.
