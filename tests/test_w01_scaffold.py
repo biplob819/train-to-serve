@@ -14,8 +14,9 @@ PREREG_VALUES = ['at least 70% of ideal', 'by at least 5 points', 'no more than 
                  # D-8 (owner, 2026-12-06): no-op changes dropped too, before any measured run.
                  'minus data-changing rows whose gold SQL leaves the database unchanged (D-8)']
 PRD_VALUES = ['at least 70% of ideal (prereg)', 'by at least 5 points (prereg)', 'no more than 20% (prereg)', 'within 1 point (prereg)']
-# Unfilled slots: [anything short] (not a markdown link), <X>, {X}, X%, ___, (date), TBD, TODO.
-PLACEHOLDER = re.compile(r"\[[^\]\n]{0,15}\](?!\()|<[A-Za-z?]+>|\{[A-Za-z?]+\}|\bX+(?:\.X+)?%|_{3,}|\(date\)|\bTBD\b|\bTODO\b")
+# Unfilled slots: [anything short] (not a markdown link), <X>, {X}, X%, ___, (date), TBD, TODO, OWNER TO SET (N3.1).
+PLACEHOLDER = re.compile(r"\[[^\]\n]{0,15}\](?!\()|<[A-Za-z?]+>|\{[A-Za-z?]+\}|\bX+(?:\.X+)?%|_{3,}|\(date\)|\bTBD\b|\bTODO\b"
+                         r"|\bOWNER TO SET\b")
 REQUIRED = [f"{NAME} PRD.md", f"{NAME} Tech Spec.md", "LICENSE", "DATA_CARD.md", "docs/prereg.md",
             "docs/compute-log.md", "docs/decisions.md", "docs/lessons.md", "changelog.md"]
 
@@ -67,7 +68,7 @@ def test_threshold_check_catches_a_missing_or_unfilled_value(tmp_path):
     (tmp_path / "docs" / "prereg.md").write_text(prereg.replace(PREREG_VALUES[0], ""))
     assert len(threshold_problems(tmp_path)) == 1  # one threshold line gone
     for slot in ["[X]", "[XX]", "[n]", "___", "TBD", "[XXXX]", "<X>", "{X}", "[ ]", "[?]", "[X%]", "[0.X]", "XX%",
-                 "[value]"]:
+                 "[value]", "OWNER TO SET"]:
         (tmp_path / "docs" / "prereg.md").write_text(prereg + f"\n- extra within {slot}\n")
         assert threshold_problems(tmp_path), slot
     (tmp_path / "docs" / "prereg.md").write_text(prereg)

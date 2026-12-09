@@ -138,17 +138,22 @@ def quality_rows(summary: dict, scores: dict[str, dict]) -> list[dict]:
 
 
 def write_train_outputs(results: Path, label: str, res: train.TrainResult, registry: Registry,
-                        sampler: gpu.Sampler) -> None:
+                        sampler: gpu.Sampler, rows: list[dict] | None = None, errors: int | None = None) -> None:
+    """runs/<label>/: the summary, the loss curve, the GPU samples and (N3.1) the tokens each step consumed. `rows`
+    and `errors` are every rank's samples gathered to rank 0 (default: this process's sampler)."""
     d = Path(results) / "runs" / label
     d.mkdir(parents=True, exist_ok=True)
     write_jsonl(d / "train_metrics.jsonl", [{"step": m["step"], "loss": m["loss"], "wall_s": m["wall_s"],
                                              "tokens_per_s": m["tokens_per_s"], "samples_per_s": m["samples_per_s"],
                                              "mem_alloc_mb_per_gpu": m["mem_alloc_mb_per_gpu"]}
                                             for m in registry.metrics(res.run_id)])
+    if res.step_tokens is not None:
+        write_jsonl(d / "step_tokens.jsonl", res.step_tokens)
     (d / "gpu_samples.jsonl").write_text("")
-    n = sampler.write(d / "gpu_samples.jsonl", run_id=res.run_id)
+    rows = sampler.rows if rows is None else rows
+    n = gpu.write_rows(d / "gpu_samples.jsonl", rows, run_id=res.run_id)
     write_json(d / "train_summary.json", {**res.summary, "label": label, "gpu_samples": n,
-                                          "gpu_sampler_errors": sampler.errors})
+                                          "gpu_sampler_errors": sampler.errors if errors is None else errors})
 
 
 def score_all(cfg: dict, prepared, results: Path, registry: Registry) -> dict:

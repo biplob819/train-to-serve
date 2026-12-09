@@ -1,0 +1,18 @@
+# N3.1, only if the owner picks FSDP (OD-1 b or c): the N2.1 run with FSDP2 FULL_SHARD, one unit per decoder layer.
+# Activation checkpointing goes in fsdp_config (transformers: the Trainer's gradient checkpointing adds an all-gather
+# under FSDP), so the Trainer's own gradient_checkpointing is turned off for this strategy by t2s.dist. Built and its
+# arguments tested on the CPU; only the GPU can run it (the CPU Trainer ignores FSDP), so the run checks its wrapper.
+base: lora_1gpu.yaml
+gpus: 2
+dist_backend: fsdp
+prereg_amendment: n31
+dist:
+  backend: nccl
+  timeout_s: 600
+  fsdp:
+    version: 2
+    reshard_after_forward: true
+    transformer_layer_cls_to_wrap: [Qwen2DecoderLayer]
+    activation_checkpointing: true
+train:
+  grad_accum: 1

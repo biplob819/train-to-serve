@@ -1,0 +1,14 @@
+# N3.1: the N2.1 run on Kaggle's 2x T4 with DDP (PyTorch DistributedDataParallel), one process per GPU.
+# `base:` is N2.1's config; only the keys that must differ are here (t2s.dist.comparable_problems refuses any other
+# difference). Global batch 8 x 1 x 2 GPUs = 16, the same as N2.1's 8 x 2 x 1. Launch: t2s launch --nproc 2 -- train.
+# A measured run: it refuses unless docs/prereg.md holds the filled N3.1 amendment (t2s.guards.n31_prereg_problems).
+base: lora_1gpu.yaml
+gpus: 2
+dist_backend: ddp
+prereg_amendment: n31
+dist:
+  backend: nccl
+  find_unused_parameters: false  # the Trainer would turn it on for a PeftModel; nothing is unused with LoRA here
+  timeout_s: 600  # a hung collective fails in 10 min, not the default 30
+train:
+  grad_accum: 1

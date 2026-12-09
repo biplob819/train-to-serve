@@ -120,6 +120,7 @@ class Outcome:
 TOP_FILES = ("summary.json", "gold.json", "promotion.json", "repeatability.json", "quality.jsonl", "registry.sqlite",
              "session.json", "pip-freeze.txt", "pip-freeze-vllm.txt", "smoke.json")
 RUN_FILES = ("train_summary.json", "train_metrics.jsonl", "gpu_samples.jsonl")
+OPTIONAL_RUN_FILES = ("step_tokens.jsonl",)  # `t2s train` writes it since N3.1; N2.1's own run did not
 EVAL_FILES = ("generations.jsonl", "meta.json", "predictions.jsonl", "scores.json")
 LABEL_DIRS = {"runs": baseline.RUN_LABELS, "eval": baseline.LABELS}
 
@@ -134,7 +135,7 @@ def is_allowed(parts: tuple[str, ...], is_dir: bool = False) -> bool:
     if n == 2:
         return parts == ("eval", "gpu_samples.jsonl")
     if n == 3 and parts[0] in LABEL_DIRS and parts[1] in LABEL_DIRS[parts[0]]:
-        return parts[2] in (RUN_FILES if parts[0] == "runs" else EVAL_FILES)
+        return parts[2] in (RUN_FILES + OPTIONAL_RUN_FILES if parts[0] == "runs" else EVAL_FILES)
     return False
 
 
@@ -188,8 +189,10 @@ def _name_problem(name: str) -> str | None:
     return None
 
 
-def inspect_zip(zf: zipfile.ZipFile, zip_size: int, limits: Limits) -> list[str]:
-    """Every structural problem with the entries, without reading any content."""
+def inspect_zip(zf: zipfile.ZipFile, zip_size: int, limits: Limits, *, top: str = TOP, allowed=None) -> list[str]:
+    """Every structural problem with the entries, without reading any content. `top` and `allowed` (a function of
+    the path parts below `top/` and is_dir) give another node's layout (N3.1)."""
+    allowed = allowed or is_allowed
     problems: list[str] = []
     infos = zf.infolist()
     if zip_size > limits.max_zip_bytes:
@@ -226,10 +229,10 @@ def inspect_zip(zf: zipfile.ZipFile, zip_size: int, limits: Limits) -> list[str]
             problems.append(f"{name!r}: model or adapter weights are never landed (the hashes are in the train summaries)")
             continue
         parts = tuple(name.rstrip("/").split("/"))
-        if parts[0] != TOP:
-            problems.append(f"{name!r}: not under the single top-level folder {TOP}/")
+        if parts[0] != top:
+            problems.append(f"{name!r}: not under the single top-level folder {top}/")
             continue
-        if not is_allowed(parts[1:], info.is_dir()):
+        if not allowed(parts[1:], info.is_dir()):
             problems.append(f"{name!r}: unexpected file, a run does not produce it")
             continue
         if not info.is_dir():
@@ -239,9 +242,9 @@ def inspect_zip(zf: zipfile.ZipFile, zip_size: int, limits: Limits) -> list[str]
     return problems
 
 
-def extract(zf: zipfile.ZipFile, dest: Path) -> Path:
-    """Write every file entry under dest/n21 by hand (entries were vetted by inspect_zip); nothing is executable."""
-    root = Path(dest) / TOP
+def extract(zf: zipfile.ZipFile, dest: Path, top: str = TOP) -> Path:
+    """Write every file entry under dest/<top> by hand (entries were vetted by inspect_zip); nothing is executable."""
+    root = Path(dest) / top
     root.mkdir()
     for info in zf.infolist():
         if info.is_dir():

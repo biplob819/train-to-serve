@@ -1,4 +1,5 @@
-"""`python -m t2s <command>`: prep, train, generate, score, bundle, land, gold-timing, smoke. The Makefile and the Kaggle
+"""`python -m t2s <command>`: prep, train, launch, dist-check, scaling-report, generate, score, bundle, land,
+gold-timing, smoke. The Makefile and the Kaggle
 notebook wrap these; every GPU step runs as its own process so its GPU memory is released when it ends."""
 
 from __future__ import annotations
@@ -72,25 +73,76 @@ def eval_set_name(prepared: data.Prepared) -> str:
 
 
 def cmd_train(a: argparse.Namespace) -> int:
-    from t2s import baseline
+    """One run, on 1 GPU or on every rank of `t2s launch --nproc 2 -- train ...` (N3.1). Rank 0 alone opens the
+    registry and writes the results; every rank samples its own GPU and its rows are gathered to rank 0."""
+    from t2s import baseline, dist
 
     cfg = train.load_config(Path(a.config))
     prepared = data.read_prepared(Path(a.data))
-    guards.check_measured_run(cfg, prepared)
+    guards.check_measured_run(cfg, prepared, amendment=a.prereg)
+    w = dist.world()
     out = Path(a.out)
-    with Registry(Path(a.registry) if a.registry else out / "registry.sqlite") as reg:
-        sampler = gpu.Sampler(gpu.smi_reader()).start()
+    reg = Registry(Path(a.registry) if a.registry else out / "registry.sqlite") if w.main else None
+    try:
+        sampler = gpu.Sampler(gpu.smi_reader(w.local_rank)).start()
         try:
             result = train.train(cfg, prepared, out, reg, checkpoints=Path(a.checkpoints) if a.checkpoints else None)
         finally:
             sampler.stop()
-        if a.results:
-            baseline.write_train_outputs(Path(a.results), a.label, result, reg, sampler)
-        if a.eval:
-            evaluate_adapter(cfg, result, prepared, out / "eval", reg)
-    print(json.dumps({"run_id": result.run_id, "adapter": str(result.adapter_dir),
-                      "tokens_per_s": result.summary["tokens_per_s"], "wall_s": result.summary["wall_s"]}))
+        gathered = dist.gather({"rows": sampler.rows, "errors": sampler.errors})
+        if w.main:
+            if a.results:
+                rows = [r for g in gathered for r in g["rows"]]
+                baseline.write_train_outputs(Path(a.results), a.label, result, reg, sampler, rows=rows,
+                                             errors=sum(g["errors"] for g in gathered))
+            if a.eval:
+                evaluate_adapter(cfg, result, prepared, out / "eval", reg)
+    finally:
+        if reg is not None:
+            reg.close()
+    dist.finish()
+    if w.main:
+        print(json.dumps({"run_id": result.run_id, "adapter": str(result.adapter_dir), "world_size": w.world_size,
+                          "tokens_per_s": result.summary["tokens_per_s"], "wall_s": result.summary["wall_s"]}))
     return 0
+
+
+def cmd_launch(a: argparse.Namespace) -> int:
+    from t2s import dist
+
+    return dist.launch(a.nproc, list(a.rest))
+
+
+def cmd_dist_check(a: argparse.Namespace) -> int:
+    """Before any 2-GPU training (N3.1): the run's strategy on a tiny model for 2 steps, then an all-reduce of the
+    run's LoRA size, under `t2s launch --nproc 2`. Rank 0 writes the report, pass or fail."""
+    from t2s import dist, distcheck
+
+    cfg = train.load_config(Path(a.config))
+    guards.check_n31_configs([cfg])
+    report = distcheck.run(cfg, Path(a.work) if a.work else None)
+    if dist.world().main:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        print(json.dumps({k: report[k] for k in ("ok", "problems", "world_size", "backend")}))
+    dist.finish()
+    return 0 if report["ok"] else 1
+
+
+def cmd_scaling_report(a: argparse.Namespace) -> int:
+    from t2s import scaling
+
+    c1, c2 = train.load_config(Path(a.config_one)), train.load_config(Path(a.config_two))
+    guards.check_n31_configs([c1, c2])
+    prereg = (ROOT / "docs" / "prereg.md").read_text()
+    results = Path(a.results)
+    rep = scaling.report(results, a.one, a.two, c1, c2, threshold=scaling.threshold_from_prereg(prereg),
+                         target_loss=scaling.target_from_prereg(prereg),
+                         reference=Path(a.reference) if a.reference else None)
+    scaling.write(results / "scaling.json", rep)
+    print(json.dumps({k: rep[k] for k in ("comparable", "efficiency", "efficiency_whole_run", "verdict",
+                                          "threshold", "problems")}, indent=2))
+    return 0 if rep["comparable"] else 1
 
 
 def _sha(adapter: Path | None) -> str | None:
@@ -202,7 +254,7 @@ def cmd_peft_check(a: argparse.Namespace) -> int:
 
 
 def cmd_bundle(a: argparse.Namespace) -> int:
-    names = guards.bundle(Path(a.results), Path(a.out))
+    names = guards.bundle(Path(a.results), Path(a.out), prefix=a.prefix)
     print(f"{len(names)} files -> {a.out}")
     return 0
 
@@ -210,8 +262,12 @@ def cmd_bundle(a: argparse.Namespace) -> int:
 def cmd_land(a: argparse.Namespace) -> int:
     from t2s import land
 
-    out = land.land(Path(a.zip), Path(a.repo), tag=a.tag)
-    print(land.format_outcome(out))
+    mod = land
+    if a.node == "N3.1":
+        from t2s import land_n31 as mod  # the same interface; N3.1's layout and contract
+    tag = mod.TAG if a.node == "N3.1" and a.tag == land.TAG else a.tag  # --tag's default is N2.1's
+    out = mod.land(Path(a.zip), Path(a.repo), tag=tag)
+    print(mod.format_outcome(out))
     if not out.landed:
         return 1
     return 2 if out.status == "partial" else 0
@@ -262,7 +318,27 @@ def build_parser() -> argparse.ArgumentParser:
     tr.add_argument("--results", help="write runs/<label>/ (summary, loss curve, GPU samples) here")
     tr.add_argument("--label", default="run-a")
     tr.add_argument("--eval", action="store_true", help="score the adapter on the eval split afterwards (smoke)")
+    tr.add_argument("--prereg", help="apply a prereg amendment to this run too (n31: the 1-GPU baseline re-measured "
+                                     "in the N3.1 session)")
     tr.set_defaults(fn=cmd_train)
+    lc = sub.add_parser("launch", help="run a t2s command in N processes (torchrun standalone, no restarts)")
+    lc.add_argument("--nproc", type=int, required=True)
+    lc.add_argument("rest", nargs=argparse.REMAINDER, help="-- <t2s command and its arguments>")
+    lc.set_defaults(fn=cmd_launch)
+    dc = sub.add_parser("dist-check", help="N3.1: the strategy on a tiny model for 2 steps and an all-reduce "
+                                           "(under t2s launch)")
+    dc.add_argument("--config", required=True)
+    dc.add_argument("--out", required=True)
+    dc.add_argument("--work", help="the tiny run's adapter and registry (default: a temp folder, never results)")
+    dc.set_defaults(fn=cmd_dist_check)
+    sr = sub.add_parser("scaling-report", help="N3.1: scaling efficiency of a 2-GPU run over its 1-GPU baseline")
+    sr.add_argument("--results", required=True)
+    sr.add_argument("--config-one", required=True)
+    sr.add_argument("--config-two", required=True)
+    sr.add_argument("--one", default="run-1gpu")
+    sr.add_argument("--two", default="run-2gpu")
+    sr.add_argument("--reference", help="N2.1's run folder (results/n21/runs/run-a): a cross-session check")
+    sr.set_defaults(fn=cmd_scaling_report)
     ge = sub.add_parser("generate", help="greedy SQL for the eval split, one or more passes")
     ge.add_argument("--config", required=True)
     ge.add_argument("--data", default="data/processed")
@@ -289,11 +365,14 @@ def build_parser() -> argparse.ArgumentParser:
     bu = sub.add_parser("bundle", help="zip a results folder (refuses weight files)")
     bu.add_argument("--results", required=True)
     bu.add_argument("--out", required=True)
+    bu.add_argument("--prefix", default="n21", help="the zip's single top-level folder (n31 for N3.1)")
     bu.set_defaults(fn=cmd_bundle)
-    la = sub.add_parser("land", help="validate the Kaggle results zip (untrusted) and land it in results/n21")
-    la.add_argument("zip", help="n21_results.zip downloaded from the Kaggle Output panel")
+    la = sub.add_parser("land", help="validate a Kaggle results zip (untrusted) and land it in results/n21 or n31")
+    la.add_argument("zip", help="n21_results.zip or n31_results.zip from the Kaggle Output panel")
+    la.add_argument("--node", choices=("N2.1", "N3.1"), default="N2.1")
     la.add_argument("--repo", default=str(ROOT), help="the train-to-serve checkout (default: this one)")
-    la.add_argument("--tag", default="t2s-n21-v3", help="the tag the notebook ran (its commit and prereg are the truth)")
+    la.add_argument("--tag", default="t2s-n21-v3", help="the tag the notebook ran (its commit and prereg are the "
+                                                         "truth; with --node N3.1 the default is t2s-n31-v1)")
     la.set_defaults(fn=cmd_land)
     gt = sub.add_parser("gold-timing", help="gold exclusions and timing on this machine")
     gt.add_argument("--data", default="data/processed")

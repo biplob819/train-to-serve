@@ -41,17 +41,41 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
-def load_config(path: Path) -> dict:
-    """A train config merged over the task config it names (`task:`, relative to the train config)."""
-    path = Path(path)
-    cfg = yaml.safe_load(path.read_text())
+def _read_config(path: Path, depth: int = 0) -> dict:
+    """A train config with its `base:` (another train config, N3.1) or its `task:` merged under it."""
+    if depth > 3:
+        raise ValueError(f"{path}: `base:` nests too deep")
+    cfg = yaml.safe_load(Path(path).read_text())
+    base_ref = cfg.pop("base", None)
     task_ref = cfg.pop("task", None)
+    if base_ref and task_ref:
+        raise ValueError(f"{path}: set `base:` or `task:`, not both (the base names its task)")
+    if base_ref:
+        return _merge(_read_config(Path(path).parent / base_ref, depth + 1), cfg)
     if task_ref:
-        cfg = _merge(yaml.safe_load((path.parent / task_ref).read_text()), cfg)
+        return _merge(yaml.safe_load((Path(path).parent / task_ref).read_text()), cfg)
+    return cfg
+
+
+def load_config(path: Path) -> dict:
+    """A train config merged over the task config it names (`task:`, relative to the train config), or over the
+    train config it names as `base:` (N3.1: a 2-GPU config is its 1-GPU baseline plus the keys that must differ)."""
+    from t2s.dist import STRATEGIES
+
+    path = Path(path)
+    cfg = _read_config(path)
     if not isinstance(cfg.get("simulated"), bool):
         raise TypeError(f"{path}: `simulated` must be set to true or false explicitly")
-    if cfg.get("method") != "lora" or int(cfg.get("gpus", 0)) != 1:
-        raise ValueError(f"{path}: only method lora on 1 device is built so far (N3.1 adds 2 GPUs)")
+    if cfg.get("method") != "lora":
+        raise ValueError(f"{path}: only method lora is built so far")
+    gpus = int(cfg.get("gpus", 0))
+    if gpus not in (1, 2):
+        raise ValueError(f"{path}: gpus must be 1 or 2 (single node, Kaggle's 2x T4), got {cfg.get('gpus')!r}")
+    backend = cfg.get("dist_backend")
+    if gpus == 1 and backend != "none":
+        raise ValueError(f"{path}: dist_backend must be none on 1 GPU, got {backend!r}")
+    if gpus == 2 and backend not in STRATEGIES:
+        raise ValueError(f"{path}: dist_backend must be one of {STRATEGIES} on 2 GPUs, got {backend!r}")
     return cfg
 
 
@@ -182,7 +206,7 @@ def prepare_model(base, cfg: dict):
     for p in model.parameters():
         if p.requires_grad and p.dtype != torch.float32:
             p.data = p.data.float()
-    if cfg["train"].get("gradient_checkpointing"):
+    if cfg["train"].get("gradient_checkpointing") and cfg.get("dist_backend") != "fsdp":
         model.config.use_cache = False
         # Enabled here too (the Trainer enables it again), so the memory probe sees the same memory as training.
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
@@ -419,7 +443,7 @@ def training_kwargs(cfg: dict, output_dir: Path) -> dict:
     """TrainingArguments for the config (a plain dict, so it can be checked without a GPU)."""
     t = cfg["train"]
     save_steps = t.get("save_steps")
-    return {
+    kwargs = {
         "output_dir": str(output_dir), "max_steps": int(t["max_steps"]),
         "per_device_train_batch_size": int(t["micro_batch"]), "gradient_accumulation_steps": int(t["grad_accum"]),
         "learning_rate": float(t["lr"]), "lr_scheduler_type": t.get("lr_scheduler", "constant"),
@@ -432,6 +456,12 @@ def training_kwargs(cfg: dict, output_dir: Path) -> dict:
         "gradient_checkpointing": bool(t.get("gradient_checkpointing", False)),
         **({"gradient_checkpointing_kwargs": {"use_reentrant": False}} if t.get("gradient_checkpointing") else {}),
     }
+    from t2s import dist
+
+    extra = dist.dist_training_kwargs(cfg)
+    if extra.get("gradient_checkpointing") is False:
+        kwargs.pop("gradient_checkpointing_kwargs", None)
+    return {**kwargs, **extra}
 
 
 def _versions() -> dict:
@@ -445,44 +475,97 @@ def _versions() -> dict:
 
 @dataclass
 class TrainResult:
-    run_id: str
-    adapter_id: str
+    run_id: str | None  # None on every rank but 0: only rank 0 writes the registry, the adapter and the results
+    adapter_id: str | None
     adapter_dir: Path
     model: object
     tok: object
-    summary: dict
+    summary: dict | None
+    step_tokens: list[dict] | None = None  # per optimizer step, summed over ranks and micro-batches (rank 0)
 
 
-def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry, checkpoints: Path | None = None) -> TrainResult:
+def _merge_step_tokens(per_rank: list[dict]) -> list[dict]:
+    steps: dict[int, list[int]] = {}
+    for rec in per_rank:
+        for step, (n, p) in rec["step_tokens"].items():
+            s = steps.setdefault(int(step), [0, 0])
+            s[0] += n
+            s[1] += p
+    return [{"step": k, "tokens": v[0], "padded_tokens": v[1]} for k, v in sorted(steps.items())]
+
+
+def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry | None,
+          checkpoints: Path | None = None) -> TrainResult:
+    """One run on 1 GPU or, under `t2s launch`, on every rank of a multi-process world (N3.1). Rank 0 alone writes
+    the registry (pass `registry=None` on the others), the adapter and the summary; every rank's facts are gathered
+    to it."""
     import torch
     from transformers import Trainer, TrainerCallback, TrainingArguments
 
+    from t2s import dist
+
     t = cfg["train"]
     require_device(cfg)
+    w = dist.world()
+    cuda = torch.cuda.is_available() and t.get("device", "auto") != "cpu"
+    dist.check_world(cfg, w.world_size, torch.cuda.device_count() if cuda else 0)
+    if w.main != (registry is not None):
+        raise ValueError("rank 0, and only rank 0, writes the registry")
+    if cuda:
+        torch.cuda.set_device(w.local_rank)  # before the model moves: each rank binds its own GPU
+    device = dist.device_for(w.local_rank, cuda)
     out_dir = Path(out_dir)
     base, tok = build_base(cfg)
     model = prepare_model(base, cfg)
     seq_len = int(t["seq_len"])
     examples = build_examples(prepared.splits["train"], tok, cfg["prompt_template"], seq_len)
+    if w.world_size > 1 and (problem := dist.epoch_problem(cfg, len(examples))):
+        raise dist.WorldMismatch(problem)
     collator = Collator(tok.pad_token_id)
-    cuda = torch.cuda.is_available() and t.get("device", "auto") != "cpu"
     probe = None
-    if t.get("memory_probe"):
+    if t.get("memory_probe") and cfg.get("dist_backend") != "fsdp":  # FSDP shards the model inside the Trainer
         if cuda:
-            model.to("cuda")
+            model.to(device)
         probe = memory_probe(model, examples, tok.pad_token_id, int(t["micro_batch"]), bool(t.get("fp16")))
     if cuda:
-        torch.cuda.reset_peak_memory_stats()
+        torch.cuda.reset_peak_memory_stats(device)
 
-    run_id = registry.start_run(RunRecord(
-        method=cfg["method"], model=cfg["model"]["name"], gpus=int(cfg["gpus"]), dist_backend=cfg["dist_backend"],
-        seq_len=seq_len, micro_batch=int(t["micro_batch"]), grad_accum=int(t["grad_accum"]),
-        lr=float(t["lr"]), seed=int(t["seed"]), data_hash=prepared.data_hash, config_hash=config_hash(cfg),
-        git_sha=git_sha(), simulated=cfg["simulated"], config_json=json.dumps(cfg, sort_keys=True)))
+    run_id = None
+    if registry is not None:
+        run_id = registry.start_run(RunRecord(
+            method=cfg["method"], model=cfg["model"]["name"], gpus=int(cfg["gpus"]), dist_backend=cfg["dist_backend"],
+            seq_len=seq_len, micro_batch=int(t["micro_batch"]), grad_accum=int(t["grad_accum"]),
+            lr=float(t["lr"]), seed=int(t["seed"]), data_hash=prepared.data_hash, config_hash=config_hash(cfg),
+            git_sha=git_sha(), simulated=cfg["simulated"], config_json=json.dumps(cfg, sort_keys=True)))
 
     clock = {"start": time.monotonic(), "probe": None}
     probe_steps = int(t.get("probe_steps", 0))
-    per_step = int(t["micro_batch"]) * int(t["grad_accum"])
+    per_step = dist.global_batch(cfg, w.world_size)
+    # Tokens each training_step really consumes (N3.1). The collator's count also holds the micro-batch the
+    # dataloader prefetches past the last step (one per rank), so it cannot be compared across world sizes.
+    counts: dict = {"steps": {}, "tokens": 0, "padded": 0}
+    holder: dict = {}
+
+    class CountingTrainer(Trainer):
+        def training_step(self, model, inputs, num_items_in_batch=None):
+            step = self.state.global_step + 1
+            n, p = int(inputs["attention_mask"].sum()), int(inputs["input_ids"].numel())
+            s = counts["steps"].setdefault(step, [0, 0])
+            s[0] += n
+            s[1] += p
+            counts["tokens"] += n
+            counts["padded"] += p
+            return super().training_step(model, inputs, num_items_in_batch)
+
+    class CheckWrapper(TrainerCallback):
+        """After the Trainer has wrapped the model: it must be the strategy the config records (the CPU Trainer ran
+        DDP for an FSDP config without a word)."""
+
+        def on_train_begin(self, args, state, control, **kwargs):
+            problem = dist.wrapper_problem(cfg["dist_backend"], holder["trainer"].model_wrapped)
+            if problem:
+                raise dist.WorldMismatch(problem)
+            holder["wrapper"] = dist.wrapper_kind(holder["trainer"].model_wrapped)
 
     class ToRegistry(TrainerCallback):
         def on_train_begin(self, args, state, control, **kwargs):
@@ -490,12 +573,12 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry, chec
 
         def on_step_end(self, args, state, control, **kwargs):
             if state.global_step == probe_steps:
-                clock["probe"] = (time.monotonic(), collator.tokens)
+                clock["probe"] = (time.monotonic(), collator.tokens, counts["tokens"], counts["padded"])
 
         def on_log(self, args, state, control, logs=None, **kwargs):
-            if logs and "loss" in logs and math.isfinite(float(logs["loss"])):
+            if registry is not None and logs and "loss" in logs and math.isfinite(float(logs["loss"])):
                 wall = time.monotonic() - clock["start"]
-                mem = torch.cuda.memory_allocated() / 2**20 if cuda else None
+                mem = torch.cuda.memory_allocated(device) / 2**20 if cuda else None
                 registry.log_metric(run_id, step=state.global_step, loss=float(logs["loss"]), wall_s=wall,
                                     tokens_per_s=collator.tokens / wall if wall > 0 else None,
                                     samples_per_s=state.global_step * per_step / wall if wall > 0 else None,
@@ -504,39 +587,79 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry, chec
     budget = BudgetGuard(int(t["max_steps"]), probe_steps or 1, t.get("time_budget_s"),
                          probe_from=int(t.get("probe_from", 0)), recheck_step=t.get("recheck_step"))
     args = TrainingArguments(**training_kwargs(cfg, Path(checkpoints) if checkpoints else out_dir / "checkpoints"))
-    trainer = Trainer(model=model, args=args, train_dataset=examples, data_collator=collator,
-                      callbacks=[LossGuard(), ToRegistry(), budget])
+    trainer = CountingTrainer(model=model, args=args, train_dataset=examples, data_collator=collator,
+                              callbacks=[CheckWrapper(), LossGuard(), ToRegistry(), budget])
+    holder["trainer"] = trainer
     trainer.train()
     end = time.monotonic()
     wall = end - clock["start"]
+    steps = trainer.state.global_step
+
+    pr = clock["probe"]
+    mine = {
+        "rank": w.rank, "local_rank": w.local_rank, "device": device,
+        "gpu_name": torch.cuda.get_device_name(w.local_rank) if cuda else "cpu",
+        "peak_mem_alloc_mb": torch.cuda.max_memory_allocated(device) / 2**20 if cuda else None,
+        "peak_mem_reserved_mb": torch.cuda.max_memory_reserved(device) / 2**20 if cuda else None,
+        "memory_probe_peak_mb": probe["peak_mem_alloc_mb"] if probe else None,
+        "consumed_tokens": counts["tokens"], "consumed_padded_tokens": counts["padded"],
+        "label_tokens": collator.label_tokens, "collator_tokens": collator.tokens,
+        "collator_tokens_at_probe": pr[1] if pr else None, "consumed_tokens_at_probe": pr[2] if pr else None,
+        "consumed_padded_tokens_at_probe": pr[3] if pr else None,
+        "step_tokens": {str(k): v for k, v in counts["steps"].items()},
+    }
+    ranks = dist.gather(mine)
 
     adapter_dir = out_dir / "adapter"
-    model.save_pretrained(str(adapter_dir))
+    if cfg["dist_backend"] == "fsdp":
+        trainer.save_model(str(adapter_dir))  # every rank: the sharded weights are gathered for the save
+    elif w.main:
+        model.save_pretrained(str(adapter_dir))
+    if not w.main:
+        return TrainResult(run_id=None, adapter_id=None, adapter_dir=adapter_dir, model=model, tok=tok, summary=None)
+
     weights = adapter_dir / "adapter_model.safetensors"
     sha = hashlib.sha256(weights.read_bytes()).hexdigest()
-    steps = trainer.state.global_step
     adapter_id = registry.add_adapter(AdapterRecord(
         run_id=run_id, step=steps, sha256=sha, size_mb=weights.stat().st_size / 2**20, path=str(adapter_dir)))
-    steady = None
-    if clock["probe"] and steps > probe_steps and end > clock["probe"][0]:
-        steady = (collator.tokens - clock["probe"][1]) / (end - clock["probe"][0])
+    total = sum(r["collator_tokens"] for r in ranks)
+    consumed = sum(r["consumed_tokens"] for r in ranks)
+    padded = sum(r["consumed_padded_tokens"] for r in ranks)
+    label_tokens = sum(r["label_tokens"] for r in ranks)
+    have_probe = pr is not None and steps > probe_steps and end > pr[0]
+    t_probe = pr[0] - clock["start"] if pr else None
+    at = {k: sum(r[k] for r in ranks) if have_probe else None
+          for k in ("collator_tokens_at_probe", "consumed_tokens_at_probe", "consumed_padded_tokens_at_probe")}
+    steady = (total - at["collator_tokens_at_probe"]) / (end - pr[0]) if have_probe else None
+    steady_consumed = (consumed - at["consumed_tokens_at_probe"]) / (end - pr[0]) if have_probe else None
+    peaks = [r["peak_mem_alloc_mb"] for r in ranks if r["peak_mem_alloc_mb"] is not None]
+    reserved = [r["peak_mem_reserved_mb"] for r in ranks if r["peak_mem_reserved_mb"] is not None]
     summary = {
         "run_id": run_id, "adapter_id": adapter_id, "adapter_sha256": sha, "adapter_size_mb": weights.stat().st_size / 2**20,
         "model": cfg["model"]["name"], "model_revision": cfg["model"].get("revision"), "simulated": cfg["simulated"],
         "config_hash": config_hash(cfg), "data_hash": prepared.data_hash, "seed": int(t["seed"]), "steps": steps,
         "examples": len(examples), "examples_dropped": len(prepared.splits["train"]) - len(examples),
-        "wall_s": wall, "train_tokens": collator.tokens, "label_tokens": collator.label_tokens,
-        "tokens_per_s": collator.tokens / wall, "tokens_per_s_counts": "non-pad input tokens",
-        "label_tokens_per_s": collator.label_tokens / wall,
+        "wall_s": wall, "train_tokens": total, "label_tokens": label_tokens,
+        "tokens_per_s": total / wall, "tokens_per_s_counts": "non-pad input tokens",
+        "label_tokens_per_s": label_tokens / wall,
         "samples_per_s": steps * per_step / wall, "steady_tokens_per_s": steady, "probe_steps": probe_steps,
         "projected_s_at_probe": budget.projected_s, "projected_s_at_recheck": budget.projected_s_recheck,
         "probe_from": budget.probe_from, "recheck_step": budget.recheck_step, "memory_probe": probe,
-        "peak_mem_alloc_mb": torch.cuda.max_memory_allocated() / 2**20 if cuda else None,
-        "peak_mem_reserved_mb": torch.cuda.max_memory_reserved() / 2**20 if cuda else None,
-        "gpu_name": torch.cuda.get_device_name(0) if cuda else "cpu",
+        "peak_mem_alloc_mb": max(peaks) if peaks else None,
+        "peak_mem_reserved_mb": max(reserved) if reserved else None,
+        "gpu_name": ranks[0]["gpu_name"],
         "fp16": bool(t.get("fp16", False)), "dtype": cfg["model"].get("dtype", "float32"),
         "attn_implementation": getattr(base.config, "_attn_implementation", None),
         "gradient_checkpointing": bool(t.get("gradient_checkpointing", False)), "versions": _versions(),
+        # N3.1: the world, and the tokens each training step consumed (summed over ranks)
+        "world_size": w.world_size, "dist_backend": cfg["dist_backend"], "wrapper": holder.get("wrapper"),
+        "global_batch": per_step, "t_probe_s": t_probe,
+        "consumed_tokens": consumed, "consumed_padded_tokens": padded,
+        "consumed_tokens_at_probe": at["consumed_tokens_at_probe"],
+        "consumed_padded_tokens_at_probe": at["consumed_padded_tokens_at_probe"],
+        "consumed_tokens_per_s": consumed / wall, "consumed_padded_tokens_per_s": padded / wall,
+        "steady_consumed_tokens_per_s": steady_consumed,
+        "ranks": [{k: v for k, v in r.items() if k != "step_tokens"} for r in ranks],
     }
     return TrainResult(run_id=run_id, adapter_id=adapter_id, adapter_dir=adapter_dir, model=model, tok=tok,
-                       summary=summary)
+                       summary=summary, step_tokens=_merge_step_tokens(ranks))

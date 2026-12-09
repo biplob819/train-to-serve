@@ -19,10 +19,15 @@ COLUMNS = ("run_id", "t_s", "gpu_idx", "util_pct", "mem_used_mb", "power_w")  # 
 SMI_ARGS = ["--query-gpu=index,utilization.gpu,memory.used,power.draw", "--format=csv,noheader,nounits"]
 
 
-def smi_args() -> list[str]:
-    """Query only the GPU this process uses: the first of CUDA_VISIBLE_DEVICES (0 when unset)."""
-    dev = (os.environ.get("CUDA_VISIBLE_DEVICES") or "0").split(",")[0].strip() or "0"
+def smi_args(local_rank: int = 0) -> list[str]:
+    """Query only the GPU this process uses: entry `local_rank` of CUDA_VISIBLE_DEVICES, or `local_rank` itself when
+    it is unset (N3.1: each rank samples its own GPU; N2.1's call, local rank 0, keeps its meaning). nvidia-smi
+    numbers GPUs in PCI bus order, so the notebook sets CUDA_DEVICE_ORDER=PCI_BUS_ID to make the two agree."""
+    visible = [d.strip() for d in (os.environ.get("CUDA_VISIBLE_DEVICES") or "").split(",") if d.strip()]
+    dev = visible[int(local_rank)] if int(local_rank) < len(visible) else str(int(local_rank))
     return [f"--id={dev}", *SMI_ARGS]
+
+
 Reader = Callable[[float], list[dict]]
 
 
@@ -44,13 +49,13 @@ def parse_smi(text: str, t_s: float) -> list[dict]:
     return rows
 
 
-def smi_reader() -> Reader | None:
-    """A reader over nvidia-smi, or None without one (CPU)."""
+def smi_reader(local_rank: int = 0) -> Reader | None:
+    """A reader over nvidia-smi for this rank's GPU, or None without one (CPU)."""
     if shutil.which("nvidia-smi") is None:
         return None
 
     def read(t_s: float) -> list[dict]:
-        out = subprocess.run(["nvidia-smi", *smi_args()], capture_output=True, text=True, check=True, timeout=10)
+        out = subprocess.run(["nvidia-smi", *smi_args(local_rank)], capture_output=True, text=True, check=True, timeout=10)
         return parse_smi(out.stdout, t_s)
 
     return read
@@ -88,9 +93,14 @@ class Sampler:
 
     def write(self, path: Path, run_id: str) -> int:
         """Append the rows to a JSONL file in ibench's column order; returns how many were written."""
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as f:
-            for r in self.rows:
-                f.write(json.dumps({"run_id": run_id, **{k: r[k] for k in COLUMNS[1:]}}) + "\n")
-        return len(self.rows)
+        return write_rows(path, self.rows, run_id)
+
+
+def write_rows(path: Path, rows: list[dict], run_id: str) -> int:
+    """Append sample rows (one rank's, or every rank's gathered to rank 0) in ibench's column order."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        for r in rows:
+            f.write(json.dumps({"run_id": run_id, **{k: r[k] for k in COLUMNS[1:]}}) + "\n")
+    return len(rows)

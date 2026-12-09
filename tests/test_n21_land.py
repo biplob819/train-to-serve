@@ -1149,6 +1149,8 @@ WRITTEN_BY = {
     "runs/run-a/gpu_samples.jsonl": "train-run-a",
     "runs/run-b/train_summary.json": "train-run-b", "runs/run-b/train_metrics.jsonl": "train-run-b",
     "runs/run-b/gpu_samples.jsonl": "train-run-b",
+    # N3.1: `t2s train` also writes the tokens each step consumed (land.OPTIONAL_RUN_FILES; N2.1's own run did not)
+    "runs/run-a/step_tokens.jsonl": "train-run-a", "runs/run-b/step_tokens.jsonl": "train-run-b",
     "eval/gpu_samples.jsonl": "generate",
     **{f"eval/{lab}/{f}": "generate" for lab in baseline.LABELS for f in ("generations.jsonl", "meta.json")},
     **{f"eval/{lab}/{f}": "score" for lab in baseline.LABELS for f in ("predictions.jsonl", "scores.json")},
@@ -1179,7 +1181,7 @@ def test_every_file_a_run_writes_has_a_writing_step():
 
 def _allowed_files():
     out = [(f,) for f in land.TOP_FILES]
-    out += [("runs", lab, f) for lab in baseline.RUN_LABELS for f in land.RUN_FILES]
+    out += [("runs", lab, f) for lab in baseline.RUN_LABELS for f in land.RUN_FILES + land.OPTIONAL_RUN_FILES]
     out += [("eval", lab, f) for lab in baseline.LABELS for f in land.EVAL_FILES]
     out += [("eval", "gpu_samples.jsonl")]
     assert all(land.is_allowed(p) for p in out)

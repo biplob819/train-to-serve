@@ -4,6 +4,9 @@
   unfilled slot, and the prepared data's hash and eval count equal the committed manifest
   (results/data/gretel_manifest.json, D-7, D-8).
 - `bundle` zips a results folder and refuses if any weight file is inside it (never commit weights).
+- N3.1: a measured 2-GPU run (a config with `prereg_amendment: n31`, or `--prereg n31`) also needs docs/prereg.md to
+  hold "## Amendment 1: N3.1 2-GPU scaling" with every slot in N31_SLOTS filled (`OWNER TO SET` is unfilled) and the
+  Strategy, Model, Global batch and Steps slots agreeing with every config of the run.
 """
 
 from __future__ import annotations
@@ -16,22 +19,106 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = Path("results") / "data" / "gretel_manifest.json"
 # The same unfilled-slot pattern as the W0.1 prereg test.
-PLACEHOLDER = re.compile(r"\[[^\]\n]{0,15}\](?!\()|<[A-Za-z?]+>|\{[A-Za-z?]+\}|\bX+(?:\.X+)?%|_{3,}|\(date\)|\bTBD\b|\bTODO\b")
+PLACEHOLDER = re.compile(r"\[[^\]\n]{0,15}\](?!\()|<[A-Za-z?]+>|\{[A-Za-z?]+\}|\bX+(?:\.X+)?%|_{3,}|\(date\)|\bTBD\b|\bTODO\b"
+                         r"|\bOWNER TO SET\b")
 WEIGHT_SUFFIXES = (".safetensors", ".bin", ".pt", ".pth", ".gguf", ".ckpt", ".onnx", ".h5")
+
+
+N31_AMENDMENT = "Amendment 1: N3.1 2-GPU scaling"
+N31_SLOTS = ("Strategy", "Model", "Global batch", "Steps", "Baseline", "Repeats", "Threshold applies to",
+             "Quality check", "Target loss", "Kaggle hours")
+AMENDMENTS = {"n31": (N31_AMENDMENT, N31_SLOTS)}
+_SLOT = re.compile(r"^- \*\*(?P<label>[^*]+)\*\*:[ \t]*(?P<value>.*?)[ \t]*$", re.MULTILINE)
 
 
 class RefusedRun(RuntimeError):
     """A measured run, or a results bundle, that must not go ahead."""
 
 
-def measured_run_problems(cfg: dict, prepared, root: Path = ROOT) -> list[str]:
-    problems = []
-    prereg = root / "docs" / "prereg.md"
-    text = prereg.read_text() if prereg.is_file() else ""
+def _prereg_text(root: Path) -> str:
+    prereg = Path(root) / "docs" / "prereg.md"
+    return prereg.read_text() if prereg.is_file() else ""
+
+
+def prereg_problems(text: str) -> list[str]:
     if not text.strip():
-        problems.append("docs/prereg.md is missing or empty")
-    elif m := PLACEHOLDER.search(text):
-        problems.append(f"docs/prereg.md has an unfilled slot {m.group()!r}")
+        return ["docs/prereg.md is missing or empty"]
+    if m := PLACEHOLDER.search(text):
+        return [f"docs/prereg.md has an unfilled slot {m.group()!r}"]
+    return []
+
+
+def amendment_section(text: str, title: str = N31_AMENDMENT) -> str | None:
+    """The body of "## <title>" up to the next "## " heading, or None when there is no such section."""
+    m = re.search(rf"^## {re.escape(title)}[ \t]*$", text, re.MULTILINE)
+    if not m:
+        return None
+    rest = text[m.end():]
+    nxt = re.search(r"^## ", rest, re.MULTILINE)
+    return rest[: nxt.start()] if nxt else rest
+
+
+def amendment_slots(text: str, title: str = N31_AMENDMENT) -> dict[str, str] | None:
+    """`- **Label**: value` lines of the amendment, in order (None when the section is missing)."""
+    body = amendment_section(text, title)
+    if body is None:
+        return None
+    return {m["label"].strip(): m["value"] for m in _SLOT.finditer(body)}
+
+
+def _first_int(value: str) -> int | None:
+    m = re.search(r"\d[\d,]*", value)
+    return int(m.group().replace(",", "")) if m else None
+
+
+def _slot_config_problems(slots: dict[str, str], cfg: dict) -> list[str]:
+    from t2s import dist
+
+    problems = []
+    name = cfg["model"]["name"]
+    if name not in slots["Model"]:
+        problems.append(f"slot 'Model' ({slots['Model']!r}) does not name the config's model {name}")
+    backend = cfg.get("dist_backend", "none")
+    if backend in dist.STRATEGIES and not re.search(rf"\b{backend}\d*\b", slots["Strategy"], re.IGNORECASE):
+        problems.append(f"slot 'Strategy' ({slots['Strategy']!r}) does not name the config's strategy {backend}")
+    gb = dist.global_batch(cfg)
+    if _first_int(slots["Global batch"]) != gb:
+        problems.append(f"slot 'Global batch' ({slots['Global batch']!r}) is not the config's global batch {gb}")
+    steps = int(cfg["train"]["max_steps"])
+    if _first_int(slots["Steps"]) != steps:
+        problems.append(f"slot 'Steps' ({slots['Steps']!r}) is not the config's {steps} steps")
+    return problems
+
+
+def n31_prereg_problems(cfgs: list[dict], root: Path = ROOT) -> list[str]:
+    """Why the N3.1 amendment does not allow a measured run of these configs ([] when it does)."""
+    text = _prereg_text(root)
+    problems = prereg_problems(text)
+    slots = amendment_slots(text)
+    if slots is None:
+        return [*problems, (f"docs/prereg.md has no '## {N31_AMENDMENT}' section: the owner's N3.1 slots "
+                            "(docs/prereg-n31-draft.md) are not committed")]
+    for label in N31_SLOTS:
+        value = slots.get(label)
+        if value is None:
+            problems.append(f"the N3.1 amendment has no slot '{label}'")
+        elif not value.strip():
+            problems.append(f"the N3.1 amendment slot '{label}' is empty")
+        elif m := PLACEHOLDER.search(value):
+            problems.append(f"the N3.1 amendment slot '{label}' is unfilled ({m.group()!r})")
+    if problems:
+        return problems
+    for cfg in cfgs:
+        problems += _slot_config_problems(slots, cfg)
+    return problems
+
+
+def measured_run_problems(cfg: dict, prepared, root: Path = ROOT, amendment: str | None = None) -> list[str]:
+    problems = prereg_problems(_prereg_text(root))
+    if amendment is None:
+        amendment = cfg.get("prereg_amendment")
+    if amendment is not None:  # check_measured_run has refused an unknown one, simulated or not
+        problems += [p for p in n31_prereg_problems([cfg], root) if p not in problems]
     manifest = root / MANIFEST
     if not manifest.is_file():
         problems.append(f"no committed manifest at {MANIFEST}")
@@ -45,13 +132,26 @@ def measured_run_problems(cfg: dict, prepared, root: Path = ROOT) -> list[str]:
     return problems
 
 
-def check_measured_run(cfg: dict, prepared, root: Path = ROOT) -> None:
-    """Raise RefusedRun when a non-simulated config would run on an unfilled prereg or uncommitted data."""
+def check_measured_run(cfg: dict, prepared, root: Path = ROOT, amendment: str | None = None) -> None:
+    """Raise RefusedRun when a non-simulated config would run on an unfilled prereg (or N3.1 amendment) or on
+    uncommitted data. `amendment` ("n31") applies an amendment to a config that does not name one (the 1-GPU
+    baseline re-measured in the N3.1 session)."""
+    if amendment is not None and amendment not in AMENDMENTS:
+        raise RefusedRun(f"unknown prereg amendment {amendment!r} (known: {sorted(AMENDMENTS)})")
     if cfg.get("simulated") is not False:
         return
-    problems = measured_run_problems(cfg, prepared, root)
+    problems = measured_run_problems(cfg, prepared, root, amendment)
     if problems:
         raise RefusedRun("measured run refused: " + "; ".join(problems))
+
+
+def check_n31_configs(cfgs: list[dict], root: Path = ROOT) -> None:
+    """For N3.1 commands that read no data (dist-check, scaling-report): refuse a measured config on the prereg."""
+    if all(c.get("simulated") is not False for c in cfgs):
+        return
+    problems = n31_prereg_problems(cfgs, root)
+    if problems:
+        raise RefusedRun("measured N3.1 step refused: " + "; ".join(problems))
 
 
 def bundle(results: Path, out_zip: Path, prefix: str = "n21") -> list[str]:
