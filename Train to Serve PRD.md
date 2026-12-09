@@ -17,7 +17,7 @@ Tutorials stop at "training finished". This project goes from data to a served, 
 
 ## Goals
 1. **One task, one dataset.** Pick an open dataset with a clear metric (for example structured extraction or domain QA), licence checked on day 1. Write a data card.
-2. **Measure scaling.** LoRA-tune a 0.5B-1.5B model on 1 GPU, then on 2 GPUs (Kaggle 2x T4) with PyTorch FSDP or DeepSpeed ZeRO. Report throughput (samples or tokens per second), the speed-up against the ideal 2x, GPU memory per device, and time and cost to a target loss.
+2. **Measure scaling.** LoRA-tune a 0.5B-1.5B model on 1 GPU, then on 2 GPUs (Kaggle 2x T4) with PyTorch DDP. (Amended from "PyTorch FSDP or DeepSpeed ZeRO": the owner chose DDP on 2026-12-09 (D-15), answering "DDP only (Recommended)" to "the 1.5B model with LoRA already fits on one T4, so FSDP would mostly measure the overhead of splitting up a model that doesn't need it. Plain DDP (data parallel) measures the best that 2x T4 can do.") Report throughput (samples or tokens per second), the speed-up against the ideal 2x, GPU memory per device, and time and cost to a target loss.
 3. **Compare methods.** LoRA vs QLoRA (4-bit base) on memory, speed and final quality. A full fine-tune of the smallest model only if it fits on the free GPUs.
 4. **Serve several versions.** Serve 2-3 LoRA adapters (for example 3 training checkpoints or 2 tasks) from one vLLM server with multi-LoRA. Measure the latency cost against serving the base model alone.
 5. **Gate quality.** EvalKit scores each adapter against the base model on a held-out set. A promotion rule (pre-registered) decides which adapter becomes the default; a regressed adapter is blocked.
@@ -31,7 +31,7 @@ Tutorials stop at "training finished". This project goes from data to a served, 
 
 ## Scope
 **Build**
-- A training script with a 1-GPU and a 2-GPU mode (FSDP or DeepSpeed), config files and a run registry (SQLite or JSON).
+- A training script with a 1-GPU and a 2-GPU mode (DDP; D-15), config files and a run registry (SQLite or JSON).
 - An evaluation step (EvalKit) and the promotion rule.
 - A serving config for vLLM multi-LoRA, plus a small latency benchmark (reusing project 1's harness).
 - The dashboard (below).
@@ -53,7 +53,7 @@ Tutorials stop at "training finished". This project goes from data to a served, 
 4. Serve: vLLM loads the base model plus the adapters; the benchmark measures latency per adapter.
 5. Report: the dashboard builder reads the registry and benchmark results.
 
-Stack: Python, PyTorch, Hugging Face Transformers / PEFT, FSDP or DeepSpeed, bitsandbytes (QLoRA), vLLM, EvalKit, SQLite, Plotly.
+Stack: Python, PyTorch, Hugging Face Transformers / PEFT, DDP (D-15; FSDP or DeepSpeed in the original scope), bitsandbytes (QLoRA), vLLM, EvalKit, SQLite, Plotly.
 
 ## Dashboard
 A static site on GitHub Pages:

@@ -5,7 +5,7 @@ Companion to the Train to Serve PRD. Repo: biplob819/train-to-serve. Package: `t
 ## 1. Architecture
 
 ```
-open dataset ──► prep (clean, split, hash, data card) ──► train (1 GPU | 2 GPU FSDP/ZeRO) ──► checkpoints + adapters
+open dataset ──► prep (clean, split, hash, data card) ──► train (1 GPU | 2 GPU DDP) ──► checkpoints + adapters
                                                               │ metrics stream
                                                               ▼
                                                         run registry (SQLite)
@@ -22,7 +22,7 @@ open dataset ──► prep (clean, split, hash, data card) ──► train (1 G
 src/t2s/
   data.py        # download, clean, split (seeded), hash, write DATA_CARD fields
   train.py       # HF Trainer / accelerate; modes: lora, qlora, full (smallest model only); gpus=1|2
-  dist.py        # FSDP or DeepSpeed ZeRO-2 configs; picks by flag
+  dist.py        # 2-GPU settings: DDP for N3.1 (D-15); an FSDP2 config is kept, tested on the CPU only
   registry.py    # SQLite: runs, metrics per step, checkpoints, adapter hashes
   evaluate.py    # EvalKit task wrapper; scores base vs each adapter
   promote.py     # pre-registered promotion rule; blocks regressions
@@ -31,7 +31,7 @@ src/t2s/
 configs/
   task.yaml              # dataset, metric, prompt template
   train/{lora,qlora,full}.yaml
-  dist/{fsdp,zero2}.yaml
+  train/lora_2gpu_ddp.yaml  # N3.1's 2-GPU run (D-15); lora_2gpu_fsdp.yaml kept, not run
   serve/multilora.yaml
 notebooks/kaggle/        # train_1gpu, train_2gpu, eval, serve_bench
 results/, site/, tests/
@@ -66,7 +66,7 @@ Pages: Overview, Scaling (1 vs 2 GPUs vs ideal), Runs (loss curves, filters), Qu
 - **M0 Scaffold + prereg + dataset choice** (licence checked). *Accept:* prereg committed; DATA_CARD started.
 - **M1 CPU smoke pipeline** (prep → 2-step train → eval stub → registry). *Accept:* tests green.
 - **M2 1-GPU LoRA baseline** on Kaggle. *Accept:* loss curve and held-out score committed.
-- **M3 2-GPU run** (FSDP or ZeRO) with the scaling report. *Accept:* efficiency vs prereg threshold published.
+- **M3 2-GPU run** (DDP; amended from "FSDP or ZeRO": the owner chose DDP on 2026-12-09 (D-15), answering "DDP only (Recommended)" to "the 1.5B model with LoRA already fits on one T4, so FSDP would mostly measure the overhead of splitting up a model that doesn't need it. Plain DDP (data parallel) measures the best that 2x T4 can do.") with the scaling report. *Accept:* efficiency vs prereg threshold published.
 - **M4 QLoRA comparison** (+ full fine-tune of the smallest model if it fits). *Accept:* memory/speed/quality table.
 - **M5 Promotion + multi-LoRA serving** benchmarked with ibench. *Accept:* bad adapter blocked; overhead measured.
 - **M6 Dashboard + docs + GIF + diagrams.** *Accept:* every number links to results.

@@ -90,14 +90,13 @@ def _slot_config_problems(slots: dict[str, str], cfg: dict) -> list[str]:
     return problems
 
 
-def n31_prereg_problems(cfgs: list[dict], root: Path = ROOT) -> list[str]:
+def n31_prereg_problems(cfgs: list[dict], root: Path | None = None) -> list[str]:
     """Why the N3.1 amendment does not allow a measured run of these configs ([] when it does)."""
-    text = _prereg_text(root)
+    text = _prereg_text(ROOT if root is None else root)
     problems = prereg_problems(text)
     slots = amendment_slots(text)
     if slots is None:
-        return [*problems, (f"docs/prereg.md has no '## {N31_AMENDMENT}' section: the owner's N3.1 slots "
-                            "(docs/prereg-n31-draft.md) are not committed")]
+        return [*problems, f"docs/prereg.md has no '## {N31_AMENDMENT}' section: the owner's N3.1 slots are not committed"]
     for label in N31_SLOTS:
         value = slots.get(label)
         if value is None:
@@ -113,7 +112,8 @@ def n31_prereg_problems(cfgs: list[dict], root: Path = ROOT) -> list[str]:
     return problems
 
 
-def measured_run_problems(cfg: dict, prepared, root: Path = ROOT, amendment: str | None = None) -> list[str]:
+def measured_run_problems(cfg: dict, prepared, root: Path | None = None, amendment: str | None = None) -> list[str]:
+    root = ROOT if root is None else root
     problems = prereg_problems(_prereg_text(root))
     if amendment is None:
         amendment = cfg.get("prereg_amendment")
@@ -132,7 +132,7 @@ def measured_run_problems(cfg: dict, prepared, root: Path = ROOT, amendment: str
     return problems
 
 
-def check_measured_run(cfg: dict, prepared, root: Path = ROOT, amendment: str | None = None) -> None:
+def check_measured_run(cfg: dict, prepared, root: Path | None = None, amendment: str | None = None) -> None:
     """Raise RefusedRun when a non-simulated config would run on an unfilled prereg (or N3.1 amendment) or on
     uncommitted data. `amendment` ("n31") applies an amendment to a config that does not name one (the 1-GPU
     baseline re-measured in the N3.1 session)."""
@@ -145,7 +145,7 @@ def check_measured_run(cfg: dict, prepared, root: Path = ROOT, amendment: str | 
         raise RefusedRun("measured run refused: " + "; ".join(problems))
 
 
-def check_n31_configs(cfgs: list[dict], root: Path = ROOT) -> None:
+def check_n31_configs(cfgs: list[dict], root: Path | None = None) -> None:
     """For N3.1 commands that read no data (dist-check, scaling-report): refuse a measured config on the prereg."""
     if all(c.get("simulated") is not False for c in cfgs):
         return

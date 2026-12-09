@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CFG_1GPU = ROOT / "configs" / "train" / "lora_1gpu.yaml"
 CFG_DDP = ROOT / "configs" / "train" / "lora_2gpu_ddp.yaml"
 CFG_FSDP = ROOT / "configs" / "train" / "lora_2gpu_fsdp.yaml"
-DRAFT = ROOT / "docs" / "prereg-n31-draft.md"
+PREREG = ROOT / "docs" / "prereg.md"
 FILLED = {"Strategy": "DDP (PyTorch DistributedDataParallel), 2 processes", "Model": "Qwen/Qwen2.5-1.5B-Instruct",
           "Global batch": "16 (8 x 1 x 2 GPUs; 8 x 2 x 1 on one GPU)", "Steps": "1,000",
           "Baseline": "re-measured in the same session; N2.1 run-a is a cross-session check",
@@ -29,11 +29,21 @@ def _amendment(slots: dict[str, str]) -> str:
     return "## Amendment 1: N3.1 2-GPU scaling\n\n" + "".join(f"- **{k}**: {v}\n" for k, v in slots.items())
 
 
+UNFILLED = _amendment(dict.fromkeys(guards.N31_SLOTS, "OWNER TO SET"))
+
+
+def _base_prereg() -> str:
+    """The committed prereg without its N3.1 amendment (the amendment is its last section)."""
+    text = PREREG.read_text()
+    base = re.split(r"^## Amendment 1: N3\.1 2-GPU scaling[ \t]*$", text, flags=re.MULTILINE)
+    assert len(base) == 2, "the committed prereg has exactly one N3.1 amendment"
+    return base[0].rstrip() + "\n"
+
+
 def _root(tmp: Path, amendment: str | None) -> Path:
     (tmp / "docs").mkdir(parents=True, exist_ok=True)
     (tmp / "results" / "data").mkdir(parents=True, exist_ok=True)
-    base = (ROOT / "docs" / "prereg.md").read_text()
-    (tmp / "docs" / "prereg.md").write_text(base + ("\n" + amendment if amendment is not None else ""))
+    (tmp / "docs" / "prereg.md").write_text(_base_prereg() + ("\n" + amendment if amendment is not None else ""))
     (tmp / "results" / "data" / "gretel_manifest.json").write_text(
         (ROOT / "results" / "data" / "gretel_manifest.json").read_text())
     return tmp
@@ -43,20 +53,32 @@ def _cfgs():
     return [train.load_config(CFG_DDP), train.load_config(CFG_1GPU)]
 
 
-def test_the_draft_has_every_slot_and_each_is_owner_to_set():
-    slots = guards.amendment_slots(DRAFT.read_text())
+def test_the_committed_prereg_holds_the_owner_s_n31_amendment_and_the_draft_is_gone():
+    slots = guards.amendment_slots(PREREG.read_text())
     assert slots is not None and list(slots) == list(guards.N31_SLOTS)
-    assert set(slots.values()) == {"OWNER TO SET"}
     assert list(FILLED) == list(guards.N31_SLOTS)
+    assert guards.n31_prereg_problems(_cfgs()) == []
+    assert re.search(r"\bDDP only\b", slots["Strategy"])
+    assert not re.search(r"fsdp|zero", slots["Strategy"], re.IGNORECASE)
+    assert "Qwen/Qwen2.5-1.5B-Instruct" in slots["Model"]
+    assert guards._first_int(slots["Global batch"]) == 16 and guards._first_int(slots["Steps"]) == 1000
+    assert "0.2125" in slots["Target loss"] and "not judged" in slots["Target loss"]
+    assert "steps 26 to 1,000" in slots["Threshold applies to"]
+    assert not (ROOT / "docs" / "prereg-n31-draft.md").exists()
 
 
-def test_the_committed_prereg_has_no_n31_amendment_yet_so_every_n31_run_refuses():
-    problems = guards.n31_prereg_problems(_cfgs())
+def test_the_committed_amendment_refuses_the_fsdp_config_the_owner_did_not_pick():
+    problems = guards.n31_prereg_problems([train.load_config(CFG_FSDP)])
+    assert problems and "strategy fsdp" in problems[0]
+
+
+def test_a_prereg_without_the_amendment_refuses_every_n31_run(tmp_path):
+    problems = guards.n31_prereg_problems(_cfgs(), _root(tmp_path, None))
     assert problems and "Amendment 1: N3.1 2-GPU scaling" in problems[0]
 
 
-def test_the_draft_pasted_unfilled_is_refused_by_the_slot_pattern(tmp_path):
-    root = _root(tmp_path, "## Amendment 1" + DRAFT.read_text().split("## Amendment 1", 1)[1])
+def test_an_unfilled_amendment_is_refused_by_the_slot_pattern(tmp_path):
+    root = _root(tmp_path, UNFILLED)
     problems = guards.n31_prereg_problems(_cfgs(), root)
     assert any("OWNER TO SET" in p for p in problems)
     assert guards.PLACEHOLDER.search("- **Model**: OWNER TO SET")
@@ -152,6 +174,8 @@ def _no_model(monkeypatch):
 
 def test_t2s_train_refuses_an_n31_config_and_the_prereg_flag_without_loading_anything(monkeypatch, tmp_path):
     _no_model(monkeypatch)
+    # The committed prereg holds the amendment; the CLI must still refuse a prereg without it.
+    monkeypatch.setattr(guards, "ROOT", _root(tmp_path / "prereg", None))
     data = n31_helpers.prepared(tmp_path)
     for argv in (["train", "--config", str(CFG_DDP), "--data", str(data), "--out", str(tmp_path / "o")],
                  ["train", "--config", str(CFG_1GPU), "--prereg", "n31", "--data", str(data), "--out",
@@ -170,6 +194,8 @@ def test_t2s_train_refuses_an_n31_config_and_the_prereg_flag_without_loading_any
 
 def test_t2s_dist_check_and_scaling_report_refuse_without_loading_anything(monkeypatch, tmp_path):
     _no_model(monkeypatch)
+    # The committed prereg holds the amendment; the CLI must still refuse a prereg without it.
+    monkeypatch.setattr(guards, "ROOT", _root(tmp_path / "prereg", None))
     with pytest.raises(guards.RefusedRun, match="Amendment 1"):
         cli.main(["dist-check", "--config", str(CFG_DDP), "--out", str(tmp_path / "d.json")])
     assert not (tmp_path / "d.json").exists()
@@ -193,7 +219,7 @@ def test_measured_n31_runs_refuse_without_the_amendment_or_on_the_wrong_world_or
     from t2s import dist
 
     ddp, one = train.load_config(CFG_DDP), train.load_config(CFG_1GPU)
-    for i, amendment in enumerate((None, "## Amendment 1" + DRAFT.read_text().split("## Amendment 1", 1)[1],
+    for i, amendment in enumerate((None, UNFILLED,
                                    _amendment({**FILLED, "Steps": "300"}))):
         root = _root(tmp_path / f"case{i}", amendment)
         with pytest.raises(guards.RefusedRun):

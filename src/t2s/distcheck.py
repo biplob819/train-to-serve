@@ -30,6 +30,10 @@ TINY = {"kind": "tiny", "name": "tiny-qwen2-dist-check", "hidden_size": 32, "int
         "num_hidden_layers": 2, "num_attention_heads": 4, "num_key_value_heads": 2, "dtype": "float32",
         "revision": None, "attn_implementation": "sdpa"}
 CHECK_STEPS = 2
+# The dist-check's own process-group timeout: a hung NCCL collective fails with NCCL's message in 2 minutes, well
+# inside the notebook's 10-minute dist-check budget (the run's 600 s would equal the budget, and the budget kill
+# would hide the message).
+CHECK_TIMEOUT_S = 120
 WARMUP, TIMED = 3, 10
 
 
@@ -43,6 +47,8 @@ def tiny_config(cfg: dict) -> dict:
                        "recheck_step": None, "time_budget_s": None, "warmup_steps": 0})
     c["lora"]["dropout"] = 0.0
     c.setdefault("eval", {})["max_new_tokens"] = 8
+    if "dist" in c:
+        c["dist"]["timeout_s"] = CHECK_TIMEOUT_S
     return c
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import zipfile
@@ -35,7 +36,9 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _prereg(filled: bool = True) -> str:
-    base = (ROOT / "docs" / "prereg.md").read_text()
+    """The committed prereg without its N3.1 amendment, plus this fixture's (none when not filled)."""
+    base = re.split(r"^## Amendment 1: N3\.1 2-GPU scaling[ \t]*$", (ROOT / "docs" / "prereg.md").read_text(),
+                    flags=re.MULTILINE)[0].rstrip() + "\n"
     if not filled:
         return base
     return base + "\n## Amendment 1: N3.1 2-GPU scaling\n\n" + "".join(f"- **{k}**: {v}\n" for k, v in FILLED.items())

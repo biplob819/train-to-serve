@@ -3,7 +3,7 @@
 ## Problem
 M3 of the Tech Spec, graph row N3.1: LoRA on 2 GPUs against 1, with the scaling efficiency against the ideal 2x and the memory per GPU. The PRD's goal 2 asks for the throughput, the speed-up against the ideal 2x, the GPU memory per device, and the time and cost to a target loss. The prereg already holds the owner's threshold: "2-GPU scaling efficiency of at least 70% of ideal (or the page explains why not)". The hardware is Kaggle's GPU T4 x2: two 15 GiB T4s (sm75, no bf16, no FlashAttention-2), connected over PCIe with no NVLink, in one session of at most 12 h, under a 30 GPU-hour weekly quota that this repo shares with the other three. inference-bench's N3.1 may use up to 20 of those hours in the week from 2026-12-12, so this node's run is kept small.
 
-Everything up to the measured run is built and tested on the CPU, with 2 processes over gloo. The measured run is one saved Kaggle version (Save Version → Save & Run All), as for N2.1. It needs the owner's answers to the open decisions below, written into the prereg amendment (`docs/prereg-n31-draft.md`, every slot `OWNER TO SET` today), and a pre-run review (L-9).
+Everything up to the measured run is built and tested on the CPU, with 2 processes over gloo. The measured run is one saved Kaggle version (Save Version → Save & Run All), as for N2.1. The owner answered the open decisions below on 2026-12-09 (D-15), and the answers are in docs/prereg.md's amendment. A pre-run review (L-9) comes before the run.
 
 ## What N2.1 measured (the facts this builds on)
 From results/n21 (landed ae83b88, tag `t2s-n21-v3`, Kaggle 2x T4, one GPU used):
@@ -38,7 +38,7 @@ Delivers capability TS-03 (graph: "FSDP or DeepSpeed ZeRO run; scaling efficienc
   - it holds "## Amendment 1: N3.1 2-GPU scaling" with each of the ten slots present and filled (`OWNER TO SET` now counts as an unfilled slot everywhere, in the W0.1 check too);
   - and the slots that name a config value agree with the config: Strategy, Model, Global batch and Steps.
 
-  `t2s dist-check` and `t2s scaling-report` refuse on the same check. Until the owner answers, the amendment lives in `docs/prereg-n31-draft.md`, so docs/prereg.md stays filled for every other node (inference-bench's pattern).
+  `t2s dist-check` and `t2s scaling-report` refuse on the same check. Until the owner answered, the amendment was a draft outside docs/prereg.md, so docs/prereg.md stayed filled for every other node (inference-bench's pattern). The answers went into docs/prereg.md on 2026-12-09 (D-15) and the draft was removed.
 - **Kaggle notebook** notebooks/kaggle/n31_lora_2gpu.ipynb, built from N2.1's with every fix kept:
   - the torchao removal and its assertion, then `t2s peft-check` (in the kernel; there is no vLLM venv unless OD-7 asks for an eval);
   - `CUDA_DEVICE_ORDER=PCI_BUS_ID`;
@@ -144,7 +144,7 @@ Checked on 2026-12-09 in a scratch venv with Kaggle's exact versions (python 3.1
 - The CPU experiments above: scratchpad/ts-n31/exp (ddp_exp.py, fsdp2_exp.py). Their findings are reproduced by tests/test_n31_dist.py, so the claims do not rest on the scratchpad.
 
 ## Open owner decisions
-Each has options and the builder's recommendation. None is decided here. The prereg amendment's slots (docs/prereg-n31-draft.md) stay `OWNER TO SET`, and the measured-run guard refuses until the answers are written into docs/prereg.md.
+Each has options and the builder's recommendation; none was decided by the builder. **Answered by the owner on 2026-12-09 (D-15): the recommended option of every OD** (OD-1 (a) DDP only, OD-2 (a) Qwen2.5-1.5B-Instruct, OD-3 to OD-10 (a), OD-9 reported and not judged). The answers are in docs/prereg.md, "Amendment 1: N3.1 2-GPU scaling"; the questions and answers are quoted word for word in D-15.
 
 - **OD-1 Strategy.** (a) DDP only. (b) FSDP2 FULL_SHARD only. (c) DDP and FSDP, two 2-GPU runs. (d) DeepSpeed ZeRO-2. *Recommended: (a).* For LoRA on a model that fits one T4, DDP measures what 2x T4 can do. This needs the owner to amend "FSDP or DeepSpeed ZeRO" in the PRD, the graph row and the Tech Spec. (c) adds the cost of sharding (+45-62 min). (b) measures only that cost. (d) adds an install and casts the LoRA weights to fp16.
 - **OD-2 Model.** (a) Qwen2.5-1.5B-Instruct, N2.1's model. (b) Qwen2.5-0.5B-Instruct, as D-2 says for scaling runs. *Recommended: (a).* It is the model that is served, N2.1 is its cross-check, and its 10.5 GiB per GPU makes the memory column mean something. It amends D-2's "0.5B for scaling runs". (b) keeps D-2 as written but needs its own same-session 1-GPU baseline, at a pinned revision (inference-bench pins 7ae55760…).

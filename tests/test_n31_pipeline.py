@@ -12,6 +12,8 @@ import pytest
 
 from t2s import cli, scaling, train
 
+ROOT = Path(__file__).resolve().parents[1]
+
 pytestmark = pytest.mark.filterwarnings("ignore::FutureWarning")
 
 
@@ -55,7 +57,9 @@ def test_n31_pipeline_end_to_end_on_cpu(run):
     assert rep["comparable"] is True, rep["problems"]
     assert rep["verdict"] in ("PASS", "FAIL") and rep["simulated"] is True
     c1, c2 = train.load_config(run["c1"]), train.load_config(run["c2"])
-    assert scaling.check(run["results"], c1, c2, threshold=rep["threshold"]) == []
+    prereg = (ROOT / "docs" / "prereg.md").read_text()
+    assert rep["target_loss"] == scaling.target_from_prereg(prereg) == 0.2125, "the owner's OD-9 target, from the prereg"
+    assert scaling.check(run["results"], c1, c2, threshold=rep["threshold"], target_loss=rep["target_loss"]) == []
 
 
 def test_both_runs_trained_on_the_same_micro_batches_step_for_step(run):

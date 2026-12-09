@@ -142,6 +142,8 @@ def breaks() -> list[Break]:
     add(_b("D-find-unused-explicit", D, '        out["ddp_find_unused_parameters"] = bool(d["find_unused_parameters"])\n',
            "", DIST_T))
     add(_b("D-launch-no-restarts", D, '"--max-restarts", "0", ', "", DIST_T))
+    add(_b("D-dist-check-timeout", "src/t2s/distcheck.py", '        c["dist"]["timeout_s"] = CHECK_TIMEOUT_S\n',
+           "        pass\n", DIST_T))
     add(_b("T-check-world", TR, "    dist.check_world(cfg, w.world_size, torch.cuda.device_count() if cuda else 0)\n",
            "", DIST_T))
     add(_b("T-registry-on-rank-0", TR, "    if w.main != (registry is not None):", "    if False:", DIST_T))

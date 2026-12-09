@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -39,6 +40,19 @@ def test_the_2gpu_configs_are_the_1gpu_config_plus_only_the_keys_that_must_diffe
     # the 1-GPU baseline is N2.1's config exactly: the same config hash as N2.1's committed runs
     ts = json.loads((ROOT / "results" / "n21" / "runs" / "run-a" / "train_summary.json").read_text())
     assert train.config_hash(one) == ts["config_hash"]
+
+
+def test_the_dist_check_times_out_a_hung_collective_well_inside_its_notebook_budget():
+    from t2s import distcheck
+
+    _, ddp, _ = _cfgs()
+    tiny = distcheck.tiny_config(ddp)
+    assert tiny["dist"]["timeout_s"] == distcheck.CHECK_TIMEOUT_S == 120
+    assert dist.dist_training_kwargs(tiny)["ddp_timeout"] == 120
+    assert ddp["dist"]["timeout_s"] == 600, "the training run keeps its own timeout"
+    nb = json.loads((ROOT / "notebooks" / "kaggle" / "n31_lora_2gpu.ipynb").read_text())
+    budget = re.search(r'"dist-check": (\d+)', "".join("".join(c["source"]) for c in nb["cells"]))
+    assert budget and distcheck.CHECK_TIMEOUT_S * 2 <= int(budget.group(1)) * 60
 
 
 def test_ddp_settings_are_explicit_and_fsdp_uses_activation_checkpointing_in_its_config():
