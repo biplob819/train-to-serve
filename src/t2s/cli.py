@@ -193,6 +193,14 @@ def cmd_vllm_smoke(a: argparse.Namespace) -> int:
     return 1 if report["problems"] else 0
 
 
+def cmd_peft_check(a: argparse.Namespace) -> int:
+    """Setup's check (N2.1, after Kaggle attempt 1): the run's LoRA path on a tiny CPU model in this environment. A
+    broken peft or optional dependency raises with its traceback; a wrong result prints its problems and exits 1."""
+    report = train.peft_check(train.load_config(Path(a.config)))
+    print(json.dumps(report))
+    return 0 if report["ok"] else 1
+
+
 def cmd_bundle(a: argparse.Namespace) -> int:
     names = guards.bundle(Path(a.results), Path(a.out))
     print(f"{len(names)} files -> {a.out}")
@@ -275,6 +283,9 @@ def build_parser() -> argparse.ArgumentParser:
     vs.add_argument("--out", required=True, help="the zero and random adapters and smoke.json go here (outside results)")
     vs.add_argument("--publish", help="also write the report here (results/n21/smoke.json: the JSON only)")
     vs.set_defaults(fn=cmd_vllm_smoke)
+    pc = sub.add_parser("peft-check", help="the run's LoRA path (get_peft_model) on a tiny CPU model, no download")
+    pc.add_argument("--config", required=True)
+    pc.set_defaults(fn=cmd_peft_check)
     bu = sub.add_parser("bundle", help="zip a results folder (refuses weight files)")
     bu.add_argument("--results", required=True)
     bu.add_argument("--out", required=True)
@@ -282,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
     la = sub.add_parser("land", help="validate the Kaggle results zip (untrusted) and land it in results/n21")
     la.add_argument("zip", help="n21_results.zip downloaded from the Kaggle Output panel")
     la.add_argument("--repo", default=str(ROOT), help="the train-to-serve checkout (default: this one)")
-    la.add_argument("--tag", default="t2s-n21-v2", help="the tag the notebook ran (its commit and prereg are the truth)")
+    la.add_argument("--tag", default="t2s-n21-v3", help="the tag the notebook ran (its commit and prereg are the truth)")
     la.set_defaults(fn=cmd_land)
     gt = sub.add_parser("gold-timing", help="gold exclusions and timing on this machine")
     gt.add_argument("--data", default="data/processed")

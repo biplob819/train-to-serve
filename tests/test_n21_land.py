@@ -27,7 +27,7 @@ from n21_helpers import SMOKE, run_cpu_pipeline
 from t2s import baseline, cli, gpu, guards, land
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = "t2s-n21-v2"
+TAG = "t2s-n21-v3"
 GPUS = ["Tesla T4, 535.129.03, 15360 MiB", "Tesla T4, 535.129.03, 15360 MiB"]
 
 
@@ -43,7 +43,7 @@ def _git(repo: Path, *args: str) -> str:
 
 @pytest.fixture(scope="module")
 def repo(tmp_path_factory):
-    """A small repo with the files the tool reads, committed and tagged t2s-n21-v2."""
+    """A small repo with the files the tool reads, committed and tagged t2s-n21-v3."""
     r = tmp_path_factory.mktemp("repo")
     for rel in ("configs/train/lora_1gpu.yaml", "configs/task.yaml", "docs/prereg.md",
                 "docs/graph/catalog.tsv", "docs/compute-log.md", "harness/gates.tsv",
@@ -245,6 +245,9 @@ def _partial_zip(results: Path, tmp: Path, failed="train-run-b", **session_over)
         (work / rel).unlink()
     shutil.rmtree(work / "eval")
     shutil.rmtree(work / "runs" / "run-b")
+    if failed == "prep":  # review 3: a partial zip holds nothing a later step writes
+        shutil.rmtree(work / "runs")
+        (work / "registry.sqlite").unlink()
     changes = {"failed_step": failed, "error": f"step {failed} failed (exit 1) after 3.0 min",
                "error_tail": ["Traceback", "CUDA out of memory"], **session_over}
     edit_json(work / "session.json", **changes)
@@ -259,7 +262,8 @@ def test_a_failed_run_still_lands_labelled_partial(built, fresh_repo, tmp_path, 
     assert out.notes, "missing files are listed as notes, not hidden"
     info = json.loads((fresh_repo / "results/n21/LANDING.json").read_text())
     assert info["status"] == "partial" and info["failed_step"] == step
-    assert (fresh_repo / "results/n21/session.json").is_file() and (fresh_repo / "results/n21/runs/run-a").is_dir()
+    assert (fresh_repo / "results/n21/session.json").is_file()
+    assert (fresh_repo / "results/n21/runs/run-a").is_dir() == (step != "prep")
     text = land.format_outcome(out)
     assert "PARTIAL" in text.splitlines()[0] and step in text.splitlines()[0] and "PASS" not in text
     assert "partial" in out.log_row.lower() and step in out.log_row
@@ -943,8 +947,11 @@ def test_a_manifest_that_is_not_3579_rows_is_refused(repo, tmp_path):
     m = json.loads((other / "results/data/gretel_manifest.json").read_text())
     m["counts"]["eval"] = 3578
     (other / "results/data/gretel_manifest.json").write_text(json.dumps(m))
+    land.expectations(other, TAG)  # review 3: the working tree's manifest does not count, the tag's does
+    _git(other, "commit", "-q", "-am", "a 3,578-row manifest")
+    _git(other, "tag", "t2s-n21-short")
     with pytest.raises(land.Refused, match="3,?579"):
-        land.expectations(other, TAG)
+        land.expectations(other, "t2s-n21-short")
 
 
 # ---------- the command ----------
@@ -975,22 +982,25 @@ def test_the_cli_exit_codes_and_refusal_output(built, fresh_repo, tmp_path, monk
     assert "already" in capsys.readouterr().out
 
 
-def test_the_cli_takes_the_tag_option_and_defaults_to_v2(built, fresh_repo, tmp_path, monkeypatch, capsys):
+def test_the_cli_takes_the_tag_option_and_defaults_to_v3(built, fresh_repo, tmp_path, monkeypatch, capsys):
     results, expect, *_ = built
     seen = []
     monkeypatch.setattr(land, "expectations", lambda repo_dir, tag: seen.append(tag) or expect)
     zp = zip_tree(results, tmp_path / "z.zip")
-    assert cli.main(["land", str(zp), "--repo", str(fresh_repo), "--tag", "t2s-n21-v3"]) == 0
-    assert seen == ["t2s-n21-v3"] and (fresh_repo / "results/n21/smoke.json").is_file()
+    assert cli.main(["land", str(zp), "--repo", str(fresh_repo), "--tag", "t2s-n21-v4"]) == 0
+    assert seen == ["t2s-n21-v4"] and (fresh_repo / "results/n21/smoke.json").is_file()
     assert "WARNING" not in capsys.readouterr().out
     shutil.rmtree(fresh_repo / "results/n21")
-    assert cli.main(["land", str(zp), "--repo", str(fresh_repo)]) == 0 and seen[-1] == "t2s-n21-v2"
+    assert cli.main(["land", str(zp), "--repo", str(fresh_repo)]) == 0 and seen[-1] == "t2s-n21-v3"
 
 
 def test_a_refusal_inside_expectations_is_a_printed_refusal_not_a_traceback(built, fresh_repo, tmp_path, capsys):
     results, *_ = built
-    (fresh_repo / "results/data/gretel_manifest.json").unlink()
-    assert cli.main(["land", str(zip_tree(results, tmp_path / "z.zip")), "--repo", str(fresh_repo)]) == 1
+    _git(fresh_repo, "rm", "-q", "results/data/gretel_manifest.json")
+    _git(fresh_repo, "commit", "-q", "-m", "no manifest")
+    _git(fresh_repo, "tag", "t2s-n21-nomanifest")
+    zp = zip_tree(results, tmp_path / "z.zip")
+    assert cli.main(["land", str(zp), "--repo", str(fresh_repo), "--tag", "t2s-n21-nomanifest"]) == 1
     assert capsys.readouterr().out.startswith("REFUSED")
 
 
@@ -1126,3 +1136,121 @@ def test_a_repo_without_the_tests_gate_is_refused_before_anything_is_read(built,
     assert not out.landed and any("tests" in p and "gates.tsv" in p for p in out.problems)
     (fresh_repo / "harness/gates.tsv").unlink()
     assert not land_into(zip_tree(results, tmp_path / "y.zip"), fresh_repo, expect).landed
+
+
+# ---------- Kaggle attempt 1 and pre-run review 3 (tag t2s-n21-v3) ----------
+
+ORDER = ("setup", "vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score", "package")
+# Which notebook step writes each file of results/n21 (the session cell writes session.json and the freezes always).
+WRITTEN_BY = {
+    "smoke.json": "vllm-smoke",
+    "registry.sqlite": "train-run-a",
+    "runs/run-a/train_summary.json": "train-run-a", "runs/run-a/train_metrics.jsonl": "train-run-a",
+    "runs/run-a/gpu_samples.jsonl": "train-run-a",
+    "runs/run-b/train_summary.json": "train-run-b", "runs/run-b/train_metrics.jsonl": "train-run-b",
+    "runs/run-b/gpu_samples.jsonl": "train-run-b",
+    "eval/gpu_samples.jsonl": "generate",
+    **{f"eval/{lab}/{f}": "generate" for lab in baseline.LABELS for f in ("generations.jsonl", "meta.json")},
+    **{f"eval/{lab}/{f}": "score" for lab in baseline.LABELS for f in ("predictions.jsonl", "scores.json")},
+    **{f: "score" for f in ("summary.json", "gold.json", "promotion.json", "repeatability.json", "quality.jsonl")},
+}
+ALWAYS = ("session.json", "pip-freeze.txt", "pip-freeze-vllm.txt")
+
+
+def _stopped_at(results: Path, tmp: Path, step: str, keep_later: str | None = None) -> Path:
+    """The full run's files as a run that stopped at `step` leaves them: nothing a later step writes (except
+    `keep_later`), session.json saying so."""
+    work = tree_copy(results, tmp / f"stopped-{step}")
+    for rel, by in WRITTEN_BY.items():
+        if ORDER.index(by) > ORDER.index(step) and rel != keep_later:
+            (work / rel).unlink()
+    session = {"failed_step": step, "error": f"RuntimeError: step {step} failed (exit 1) after 0.26 min",
+               "error_tail": ["ImportError: Found an incompatible version of torchao."]}
+    if step == "setup":
+        session.update(gpus=[], driver_cuda=None, kernel_packages={}, vllm="")
+    edit_json(work / "session.json", **session)
+    return zip_tree(work, tmp / f"stopped-{step}.zip")
+
+
+def test_every_file_a_run_writes_has_a_writing_step():
+    every = set(WRITTEN_BY) | set(ALWAYS)
+    assert every == {"/".join(p) for p in _allowed_files()}, "the table above covers exactly the allowed layout"
+
+
+def _allowed_files():
+    out = [(f,) for f in land.TOP_FILES]
+    out += [("runs", lab, f) for lab in baseline.RUN_LABELS for f in land.RUN_FILES]
+    out += [("eval", lab, f) for lab in baseline.LABELS for f in land.EVAL_FILES]
+    out += [("eval", "gpu_samples.jsonl")]
+    assert all(land.is_allowed(p) for p in out)
+    return out
+
+
+@pytest.mark.parametrize("step", [s for s in ORDER if s != "package"])
+def test_a_run_stopped_at_each_step_lands_partial_with_what_it_wrote(built, fresh_repo, tmp_path, step):
+    results, expect, *_ = built
+    out = land_into(_stopped_at(results, tmp_path, step), fresh_repo, expect)
+    assert out.landed and out.status == "partial" and out.problems == [], out.problems
+
+
+LATER = [(step, rel) for step in ORDER for rel, by in WRITTEN_BY.items() if ORDER.index(by) > ORDER.index(step)]
+
+
+@pytest.mark.parametrize("step, rel", LATER, ids=[f"{s}:{r}" for s, r in LATER])
+def test_a_partial_zip_with_a_file_a_later_step_writes_is_refused(built, fresh_repo, tmp_path, step, rel):
+    """Review 3: a file from after the failed step means two sessions or steps were mixed in one folder."""
+    results, expect, *_ = built
+    out = land_into(_stopped_at(results, tmp_path, step, keep_later=rel), fresh_repo, expect)
+    assert not out.landed and not (fresh_repo / "results" / "n21").exists()
+    assert any(rel in p and "after the failed step" in p and WRITTEN_BY[rel] in p for p in out.problems), out.problems
+
+
+def test_a_bundle_failure_after_a_full_run_lands_partial(built, fresh_repo, tmp_path):
+    """The notebook records a failed `t2s bundle` as failed_step package and zips the session record itself."""
+    results, expect, *_ = built
+    work = tmp_path / "package-failed"
+    work.mkdir()
+    for rel in (*ALWAYS, "smoke.json"):
+        shutil.copy(results / rel, work / rel)
+    edit_json(work / "session.json", failed_step="package",
+              error="RuntimeError: step package failed (exit 1) after 0.1 min", error_tail=["t2s bundle refused"])
+    out = land_into(zip_tree(work, tmp_path / "pk.zip"), fresh_repo, expect)
+    assert out.landed and out.status == "partial" and out.problems == [], out.problems
+    assert "package" in out.log_row and json.loads((fresh_repo / "results/n21/LANDING.json").read_text())[
+        "failed_step"] == "package"
+    (work / "smoke.json").unlink()
+    shutil.rmtree(fresh_repo / "results" / "n21")
+    out = land_into(zip_tree(work, tmp_path / "pk2.zip"), fresh_repo, expect)
+    assert not out.landed and any("missing smoke.json" in p for p in out.problems), out.problems
+
+
+def test_the_config_and_manifest_expectations_come_from_the_tag_not_the_working_tree(repo, tmp_path):
+    other = tmp_path / "r"
+    shutil.copytree(repo, other)
+    at_tag = land.expectations(other, TAG)
+    cfg = other / "configs/train/lora_1gpu.yaml"
+    cfg.write_text(cfg.read_text().replace("max_steps: 1000", "max_steps: 999").replace(
+        "revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306", "revision: 0123456789abcdef0123456789abcdef01234567"))
+    task = other / "configs/task.yaml"
+    task.write_text(task.read_text() + "\n# edited after the tag\n")
+    man = other / "results/data/gretel_manifest.json"
+    m = json.loads(man.read_text())
+    m["data_hash"] = "f" * 64
+    man.write_text(json.dumps(m))
+    assert land.expectations(other, TAG) == at_tag, "uncommitted edits change nothing"
+    _git(other, "commit", "-q", "-am", "after the tag")
+    assert land.expectations(other, TAG) == at_tag, "commits after the tag change nothing"
+    _git(other, "tag", "t2s-n21-later")
+    later = land.expectations(other, "t2s-n21-later")
+    assert later.max_steps == 999 and later.model_revision == "0123456789abcdef0123456789abcdef01234567" and later.data_hash == "f" * 64
+    assert later.config_hash != at_tag.config_hash
+
+
+def test_a_tag_without_the_config_is_refused(repo, tmp_path):
+    other = tmp_path / "r"
+    shutil.copytree(repo, other)
+    _git(other, "rm", "-q", "configs/task.yaml")
+    _git(other, "commit", "-q", "-m", "no task config")
+    _git(other, "tag", "t2s-n21-notask")
+    with pytest.raises(land.Refused, match="configs/task.yaml"):
+        land.expectations(other, "t2s-n21-notask")

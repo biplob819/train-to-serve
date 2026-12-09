@@ -9,8 +9,10 @@ In a notebook cell:
 
 ```bash
 git clone https://github.com/biplob819/train-to-serve && cd train-to-serve
-pip install --no-deps -e .            # t2s only; Kaggle's torch, transformers, numpy and pyyaml stay
-python -c "import peft" 2>/dev/null || pip install --no-deps "peft>=0.13"
+python -m pip install --no-deps -e .  # t2s only; Kaggle's torch, transformers, numpy and pyyaml stay
+python -c "import peft" 2>/dev/null || python -m pip install --no-deps "peft>=0.13"
+python -m pip uninstall -y torchao      # Kaggle's torchao 0.10.0 breaks peft 0.21's get_peft_model (N2.1 attempt 1)
+python -m t2s peft-check --config configs/train/lora_1gpu.yaml   # the run's LoRA path on a tiny CPU model
 python -c "import torch, transformers, peft; print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), transformers.__version__, peft.__version__)"
 ```
 
@@ -20,3 +22,6 @@ Record the printed versions in the run's registry config and in docs/compute-log
 
 notebooks/kaggle/n21_lora_1gpu.ipynb trains with Kaggle's own torch, as above, and runs the held-out generation with vLLM in its own venv (`/tmp/vllmvenv`), following inference-bench's reviewed pattern: the vLLM build is chosen from the driver's CUDA version, and t2s goes into the venv with `--no-deps`. vLLM is pinned on both paths (`vllm==0.34.0` from PyPI on a CUDA 13 driver, the CUDA 12.9 build of 0.32.0 otherwise). A failed vLLM install fails setup, and `t2s vllm-smoke` (4 base prompts, then a zero adapter that must change no output and a seeded random adapter that must change one) runs before any training and publishes its report as `results/n21/smoke.json`. An optional Kaggle secret `HF_TOKEN` is used for Hub downloads if it is attached, and never printed. Every step runs as its own process group, killed with all its children at its budget, with `CUDA_VISIBLE_DEVICES=0`, so the Trainer never wraps DataParallel over the second T4 and training's GPU memory is freed before vLLM starts. The notebook writes `results/n21/session.json`, `pip-freeze.txt` (kernel) and `pip-freeze-vllm.txt` (venv) for docs/compute-log.md; if any step fails (setup and the smoke included), session.json records `failed_step` and the error tail, the zip is still written (by the notebook itself if t2s never installed), and the last cell prints a FAILED banner instead of raising.
 
+## N2.1 attempt 1: Kaggle's torchao (2026-12-09)
+
+Kaggle's GPU image (python3.13, torch 2.11.0+cu130, peft 0.21.2) ships torchao 0.10.0. peft 0.21.2 raises `ImportError: Found an incompatible version of torchao` for any torchao older than 0.16 whenever `get_peft_model` wraps a layer, so the first run failed at train-run-a. The notebook's setup now removes torchao from the kernel (nothing here uses it; peft and transformers treat an absent torchao as optional) and asserts it is gone, then runs `t2s peft-check` in the kernel and in the vLLM venv. Installing a newer torchao instead is avoided: its wheels are built against one torch release, and Kaggle's CUDA torch must stay. Every install goes through the kernel's own Python (`{PY} -m pip`, `{PY} -m uv`), never a `pip` or `uv` found on PATH.

@@ -189,6 +189,79 @@ def prepare_model(base, cfg: dict):
     return model
 
 
+# A tiny Qwen2-architecture model for peft_check: the module names the LoRA config targets, no download.
+PEFT_CHECK_MODEL = {"vocab_size": 64, "hidden_size": 32, "intermediate_size": 64, "num_hidden_layers": 2,
+                    "num_attention_heads": 4, "num_key_value_heads": 2}
+
+
+def _version(name: str) -> str | None:
+    import importlib.metadata as md
+
+    try:
+        return md.version(name)
+    except md.PackageNotFoundError:
+        return None
+
+
+def peft_check(cfg: dict) -> dict:
+    """The run's own LoRA path in this environment, before any GPU time (N2.1, after Kaggle attempt 1 failed at
+    train-run-a: Kaggle's torchao 0.10.0 made peft 0.21.2's get_peft_model raise for every nn.Linear it wraps).
+
+    `prepare_model` with the run's config (LoRA rank, alpha, dropout, targets, seed, gradient checkpointing) on a tiny,
+    randomly initialised Qwen2 model on the CPU, one forward and backward pass, and an adapter save. A broken peft or
+    optional-dependency stack raises here (the traceback is the evidence); anything wrong with the result is listed in
+    `problems`."""
+    import tempfile
+
+    import torch
+    from peft.tuners.lora import LoraLayer
+    from transformers import AutoModelForCausalLM, Qwen2Config
+
+    start = time.monotonic()
+    m, lc = PEFT_CHECK_MODEL, cfg["lora"]
+    torch.manual_seed(int(cfg["train"]["seed"]))
+    conf = Qwen2Config(**m, max_position_embeddings=64, tie_word_embeddings=True, pad_token_id=0, eos_token_id=1)
+    extra = {"attn_implementation": cfg["model"]["attn_implementation"]} if cfg["model"].get("attn_implementation") else {}
+    model = prepare_model(AutoModelForCausalLM.from_config(conf, dtype=torch.float32, **extra), cfg)
+    problems: list[str] = []
+    layers = {name: mod for name, mod in model.named_modules() if isinstance(mod, LoraLayer)}
+    for target in lc["target_modules"]:
+        n = sum(1 for name in layers if name.rsplit(".", 1)[-1] == target)
+        if n != m["num_hidden_layers"]:
+            problems.append(f"{target}: {n} LoRA layers, expected one per decoder layer ({m['num_hidden_layers']})")
+    for name, mod in layers.items():
+        if mod.r.get("default") != lc["r"] or not math.isclose(mod.scaling.get("default", 0.0), lc["alpha"] / lc["r"]):
+            problems.append(f"{name}: rank {mod.r.get('default')} and scaling {mod.scaling.get('default')}, expected "
+                            f"rank {lc['r']} and scaling {lc['alpha'] / lc['r']}")
+    trainable = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+    if not trainable:
+        problems.append("no trainable parameters after get_peft_model")
+    if any("lora_" not in n for n, _ in trainable):
+        problems.append("weights other than LoRA's are trainable")
+    if any(p.dtype != torch.float32 for _, p in trainable):
+        problems.append("a trainable LoRA weight is not float32")
+    model.train()
+    ids = torch.randint(2, m["vocab_size"], (2, 16))
+    loss = model(input_ids=ids, labels=ids, attention_mask=torch.ones_like(ids)).loss
+    if not bool(torch.isfinite(loss.detach()).all()):
+        problems.append(f"the loss is {float(loss.detach())}, not finite")
+    elif trainable:
+        loss.backward()
+        if not any(p.grad is not None and bool(p.grad.abs().sum() > 0) for n, p in trainable if "lora_B" in n):
+            problems.append("no gradient reached a LoRA B matrix")
+    with tempfile.TemporaryDirectory() as d:
+        model.save_pretrained(d)
+        saved = json.loads((Path(d) / "adapter_config.json").read_text())
+        if (saved.get("r"), saved.get("lora_alpha"), set(saved.get("target_modules") or ())) != (
+                lc["r"], lc["alpha"], set(lc["target_modules"])):
+            problems.append("the saved adapter_config.json does not carry the run's rank, alpha and targets")
+        if not (Path(d) / "adapter_model.safetensors").is_file():
+            problems.append("save_pretrained wrote no adapter_model.safetensors")
+    return {"ok": not problems, "problems": problems, "lora_modules": len(layers), "r": lc["r"], "alpha": lc["alpha"],
+            "target_modules": list(lc["target_modules"]), "wall_s": round(time.monotonic() - start, 2),
+            "versions": {k: _version(k) for k in ("torch", "transformers", "peft", "torchao")}}
+
+
 def memory_probe(model, examples: list[dict], pad_id: int, micro_batch: int, fp16: bool) -> dict:
     """One forward and backward pass on the longest micro-batch, before step 1, so an out-of-memory error shows in
     the first minute rather than at a late step. Gradients are cleared and no weight moves."""

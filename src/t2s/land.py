@@ -7,10 +7,12 @@
    followed; it is only read as JSON, JSONL, text and a read-only SQLite file.
 3. It is validated against the contract: what `tests/test_n21_baseline_run.py`, `baseline.check_results`, the README and
    the report read, plus provenance (tag commit, the prereg's sha256 in session.json and summary.json against the
-   prereg at the tag, model revision, adapter hashes, GPU, driver). The vLLM smoke report is `n21/smoke.json` inside
-   the zip (review 2: there is no separate smoke file any more).
+   prereg at the tag, model revision, adapter hashes, GPU, driver). The config and the held-out manifest are read
+   from the tag too, never the working tree (review 3). The vLLM smoke report is `n21/smoke.json` inside the zip
+   (review 2: there is no separate smoke file any more).
 4. On PASS it is copied to results/n21 (never over an existing run). A run that failed (`failed_step` set, setup and
-   the smoke included) still lands, labelled partial, because results are published pass or fail. LANDING.json
+   the smoke included, and `package` when only the bundle failed) still lands, labelled partial, because results are
+   published pass or fail; it may hold nothing a step after the failed one writes. LANDING.json
    records the prereg's last commit, read from the full history at the tag (the notebook's depth-1 clone cannot).
 The tool drafts the compute-log row and prints the next commands. It makes no commits, leaves catalog status alone
 and sends nothing upstream.
@@ -24,6 +26,7 @@ import itertools
 import json
 import math
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -34,14 +37,17 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+import yaml
+
 from t2s import baseline, generate, gpu, guards, train
 
-TAG = "t2s-n21-v2"
+TAG = "t2s-n21-v3"
 NODE = "N2.1"
 TOP = "n21"  # the single top-level folder of the zip (t2s bundle's prefix)
 HELD_OUT_ROWS = 3579
-# The notebook steps a partial run may have failed at: every step but `package` (which writes the zip itself).
-FAILABLE_STEPS = ("setup", "vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score")
+# The notebook steps a partial run may have failed at, in the order they run. `package` is a failure of `t2s bundle`
+# after every other step passed: the notebook then zips the session record itself (review 3).
+FAILABLE_STEPS = ("setup", "vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score", "package")
 BEFORE_SMOKE_PASSED = ("setup", "vllm-smoke")  # a run that failed here has no passing smoke report
 CONFIG = Path("configs") / "train" / "lora_1gpu.yaml"
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -130,6 +136,46 @@ def is_allowed(parts: tuple[str, ...], is_dir: bool = False) -> bool:
     if n == 3 and parts[0] in LABEL_DIRS and parts[1] in LABEL_DIRS[parts[0]]:
         return parts[2] in (RUN_FILES if parts[0] == "runs" else EVAL_FILES)
     return False
+
+
+# Which notebook step writes each file of results/n21. The session cell writes session.json and the two freezes
+# whatever happened; `t2s train` opens the registry at run-a's start; `t2s generate` writes the eval GPU samples even
+# when it fails; `t2s score` writes the rest.
+WRITTEN_BY_TOP = {"smoke.json": "vllm-smoke", "registry.sqlite": "train-run-a", "summary.json": "score",
+                  "gold.json": "score", "promotion.json": "score", "repeatability.json": "score",
+                  "quality.jsonl": "score"}
+WRITTEN_BY_EVAL = {"generations.jsonl": "generate", "meta.json": "generate", "predictions.jsonl": "score",
+                   "scores.json": "score"}
+
+
+def written_by(rel: str) -> str | None:
+    """The notebook step that writes this results file (a path below n21/), or None for the session record."""
+    parts = tuple(rel.split("/"))
+    if len(parts) == 1:
+        return WRITTEN_BY_TOP.get(parts[0])
+    if parts[0] == "runs" and len(parts) == 3:
+        return f"train-{parts[1]}"
+    if parts == ("eval", "gpu_samples.jsonl"):
+        return "generate"
+    if parts[0] == "eval" and len(parts) == 3:
+        return WRITTEN_BY_EVAL.get(parts[2])
+    return None
+
+
+def later_files_problems(root: Path, failed_at) -> list[str]:
+    """A partial run holds nothing a step after its failed step writes: such a file means two sessions or steps were
+    mixed in one folder (review 3)."""
+    if failed_at not in FAILABLE_STEPS:
+        return []  # reported by the session check
+    stop = FAILABLE_STEPS.index(failed_at)
+    out = []
+    for f in sorted(p for p in Path(root).rglob("*") if p.is_file()):
+        rel = f.relative_to(root).as_posix()
+        by = written_by(rel)
+        if by is not None and FAILABLE_STEPS.index(by) > stop:
+            out.append(f"{rel}: written by {by}, a step after the failed step {failed_at}: this zip mixes sessions "
+                       "or steps")
+    return out
 
 
 def _name_problem(name: str) -> str | None:
@@ -222,7 +268,33 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _at_tag(repo: Path, tag: str, rel: str) -> bytes:
+    try:
+        return _git(repo, "show", f"{tag}:{rel}")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise Refused(f"no {rel} at tag {tag} ({type(exc).__name__})") from exc
+
+
+def _config_at(repo: Path, tag: str) -> dict:
+    """The train config merged over its task config, both as the tag has them (the notebook cloned the tag)."""
+    text = _at_tag(repo, tag, CONFIG.as_posix())
+    with tempfile.TemporaryDirectory(prefix="t2s-land-config-") as d:
+        path = Path(d) / CONFIG
+        path.parent.mkdir(parents=True)
+        path.write_bytes(text)
+        ref = yaml.safe_load(text).get("task")
+        if ref:
+            rel = posixpath.normpath(posixpath.join(CONFIG.parent.as_posix(), ref))
+            if rel.startswith(("../", "/")) or rel == "..":
+                raise Refused(f"{CONFIG}: task {ref!r} points outside the repo")
+            (Path(d) / rel).parent.mkdir(parents=True, exist_ok=True)
+            (Path(d) / rel).write_bytes(_at_tag(repo, tag, rel))
+        return train.load_config(path)
+
+
 def expectations(repo: Path, tag: str = TAG) -> Expect:
+    """Everything from the tag the notebook cloned: its commit, prereg, held-out manifest and config (review 3: not
+    the working tree, which may have moved on). Only the working tree's prereg is read, to compare."""
     repo = Path(repo)
     try:
         commit = _git(repo, "rev-list", "-n", "1", tag).decode().strip()
@@ -232,13 +304,13 @@ def expectations(repo: Path, tag: str = TAG) -> Expect:
         raise Refused(f"cannot resolve tag {tag} and its docs/prereg.md with git ({type(exc).__name__}): "
                       "run this from the train-to-serve checkout that has the tag") from exc
     prereg_now = repo / "docs" / "prereg.md"
-    manifest_file = repo / guards.MANIFEST
-    if not manifest_file.is_file():
-        raise Refused(f"no committed manifest at {guards.MANIFEST}")
-    manifest = json.loads(manifest_file.read_text())
+    try:
+        manifest = json.loads(_at_tag(repo, tag, guards.MANIFEST.as_posix()))
+    except Refused as exc:
+        raise Refused(f"no committed manifest at {guards.MANIFEST} at tag {tag}") from exc
     if manifest["counts"]["eval"] != HELD_OUT_ROWS:
         raise Refused(f"the committed held-out set has {manifest['counts']['eval']} rows, expected {HELD_OUT_ROWS:,}")
-    cfg = train.load_config(repo / CONFIG)
+    cfg = _config_at(repo, tag)
     return Expect(tag=tag, tag_commit=commit, prereg_sha256=_sha256(prereg),
                   prereg_now_sha256=_sha256(prereg_now.read_bytes()) if prereg_now.is_file() else None,
                   prereg_commit=prereg_commit,
@@ -541,6 +613,7 @@ def validate(root: Path, expect: Expect) -> Report:
         want += [f"runs/{lab}/{f}" for lab in baseline.RUN_LABELS for f in RUN_FILES]
         want += [f"eval/{lab}/{f}" for lab in baseline.LABELS for f in EVAL_FILES]
         absent = [f for f in want if f not in have]
+        rep.problems += later_files_problems(root, session.get("failed_step") if isinstance(session, dict) else None)
         if absent:
             rep.notes.append(f"the run stopped at {session.get('failed_step') if isinstance(session, dict) else '?'}; "
                              f"{len(absent)} files a full run has were not produced: {', '.join(absent)}")

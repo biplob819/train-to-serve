@@ -217,7 +217,7 @@ def test_the_owner_instructions_say_where_everything_goes():
                    "checkpoints", "saved output", "HF_TOKEN", "secret", "optional"):
         assert phrase in md, phrase
     run_state = (ROOT / "specs" / "N2.1-lora-1gpu-baseline" / "RUN-STATE.md").read_text().split("\n## ")[0]
-    for phrase in ("t2s-n21-v2", "t2s land", "n21_adapters.zip", "HF_TOKEN", "smoke.json"):
+    for phrase in ("t2s-n21-v3", "t2s land", "n21_adapters.zip", "HF_TOKEN", "smoke.json"):
         assert phrase in run_state, phrase
     assert "--smoke" not in run_state
 
@@ -574,7 +574,7 @@ def test_the_smoke_prompts_include_the_fixture_delete_and_pass_with_it():
     assert generate.smoke_check(golds[:3] + ["?"], golds[:3] + ["?"], ["x", *golds[1:3], "?"]) == []
 
 
-FAILABLE = ("setup", "vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score")
+FAILABLE = ("setup", "vllm-smoke", "prep", "train-run-a", "train-run-b", "generate", "score", "package")
 
 
 def test_the_steps_a_partial_run_may_have_failed_at_are_exactly_these():
@@ -583,9 +583,13 @@ def test_the_steps_a_partial_run_may_have_failed_at_are_exactly_these():
 
 @pytest.mark.parametrize("step", FAILABLE)
 def test_each_failable_step_is_a_known_notebook_step(step):
-    assert step in _budget() and step != "package"
+    assert step in _budget()
     code = _code()
-    assert f'measured("{step}"' in code, step
+    if step == "package":  # review 3: a failed bundle after a full run is recorded by package() itself
+        package = code.split("def package(")[1].split("\ndef ")[0]
+        assert '"step": "package"' in package and "write_session()" in package
+    else:
+        assert f'measured("{step}"' in code, step
 
 
 # ---------- finding 9: eval passes tied to their adapters ----------
@@ -737,9 +741,9 @@ def test_the_held_out_counts_by_type_reproduce_from_the_local_prepared_data():
 def test_no_stale_hf_fallback_wording_and_one_time_estimate():
     cfg_text = (ROOT / "configs" / "train" / "lora_1gpu.yaml").read_text()
     assert "fallback" not in cfg_text and "fallback" not in SPEC.replace("no HF fallback", "")
-    rows = re.findall(r"^\| [^|*]+ \| [^|]+ \| (\d+)-(\d+) min \|$", SPEC, re.MULTILINE)
+    rows = re.findall(r"^\| [^|*]+ \| [^|]+ \| (\d+)(?:-(\d+))? min \|$", SPEC, re.MULTILINE)
     assert len(rows) == 8, rows
-    lo, hi = sum(int(a) for a, _ in rows) / 60, sum(int(b) for _, b in rows) / 60
+    lo, hi = sum(int(a) for a, _ in rows) / 60, sum(int(b or a) for a, b in rows) / 60
     quoted = f"about {lo:.1f}-{hi:.1f} GPU hours"
     assert quoted in SPEC and quoted.replace(" GPU", "") in _cells()[0][0], quoted
 
@@ -750,10 +754,10 @@ def test_over_half_limit_is_gone():
     assert "over_half_limit" not in SPEC
 
 
-def test_the_notebook_and_the_landing_tool_run_tag_v2():
-    assert re.search(r'^TAG = "t2s-n21-v2"', _code(), re.MULTILINE) and land.TAG == "t2s-n21-v2"
-    assert cli.build_parser().parse_args(["land", "z.zip"]).tag == "t2s-n21-v2"
-    assert "t2s-n21-v2" in SPEC
+def test_the_notebook_and_the_landing_tool_run_tag_v3():
+    assert re.search(r'^TAG = "t2s-n21-v3"', _code(), re.MULTILINE) and land.TAG == "t2s-n21-v3"
+    assert cli.build_parser().parse_args(["land", "z.zip"]).tag == "t2s-n21-v3"
+    assert "t2s-n21-v3" in SPEC
 
 
 # ---------- re-review of d5ee7ef (before tag t2s-n21-v2) ----------

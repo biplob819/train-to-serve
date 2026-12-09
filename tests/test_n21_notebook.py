@@ -34,7 +34,7 @@ def test_notebook_cells_compile():
 
 def test_notebook_pins_the_tag_installs_per_d3_and_uses_one_gpu():
     code = _code()
-    assert re.search(r'^TAG = "t2s-n21-v2"', code, re.MULTILINE)
+    assert re.search(r'^TAG = "t2s-n21-v3"', code, re.MULTILINE)
     assert "--branch {TAG}" in code
     assert "pip install -q --no-deps -e ." in code, "D-3: keep Kaggle's CUDA torch"
     assert "uv sync" not in code and "pip install -e ." not in code.replace("--no-deps -e .", "")

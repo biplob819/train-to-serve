@@ -151,6 +151,11 @@
 - A partial run may have failed at any step but `package`, setup and the smoke included. One that failed at setup is checked for provenance only (provider, tag, commit, prereg sha256, error); GPU, driver and package versions may be missing. One that failed at the smoke lands with the smoke's problems as notes (that report is the evidence); one that failed later must carry a passing smoke report.
 - session.json and summary.json must carry the sha256 of docs/prereg.md at the tag. LANDING.json adds the prereg's last commit, read with `git rev-list -n 1 <tag> -- docs/prereg.md` from the full history.
 
+**Amended 2026-12-09 (N2.1 pre-run review 3 and Kaggle attempt 1; the notebook now runs tag `t2s-n21-v3`):**
+- `package` is a failable step too: when `t2s bundle` fails after every other step passed, the notebook rewrites session.json with `failed_step: package` and zips the session record (session.json, the freezes, smoke.json) itself, and the tool lands it as partial with a passing smoke report required. Before, such a zip said `failed_step: null` and could only be refused as an incomplete full run.
+- A partial zip holds nothing a step after its failed step writes (`land.written_by`: smoke.json by the smoke, the registry and runs/run-a by train-run-a, runs/run-b by train-run-b, generations, meta and the eval GPU samples by generate, the rest by score; session.json and the freezes by the session cell). Such a file means two sessions or steps were mixed in one folder, and is refused by name.
+- The expectations come from the tag only: the train config merged over its task config, and the held-out manifest, are read with `git show <tag>:...`, as the notebook cloned them. The working tree may move on after the tag; only its prereg is read, to compare with the tag's.
+
 ## D-11: The promotion rule compares base (raw template) with run-a, fixed before the run (owner, 2026-12-07)
 
 **Date:** 2026-12-07 · **Decided by:** the owner, in session, before any measured run. The owner picked "Base raw vs run-a, fixed now (Recommended)" from the options the second pre-run review raised.
@@ -158,6 +163,17 @@
 **Context:** D-9's "Reopen if" let the owner decide what the promotion rule compares if the base model scored near zero under the raw template while base-chat did not, which is a choice made after seeing the results.
 **Decision:** The promotion decision compares the base model with the raw template against run-a (the LoRA adapter), whatever the scores are. The base model with its chat template is reported alongside as a secondary number, clearly labelled post hoc, and can't change the decision. The clause in D-9 that let the owner choose the comparison after the results is removed.
 **Where it shows:** promotion.json `comparison`; summary.json `secondary.base-chat` (`post_hoc: true`, with its note); check_results fails a results folder where either is missing or does not follow from the scores.
+
+## D-12: Kaggle attempt 1 is a logged attempt, not a landed partial result (N2.1)
+
+**Date:** 2026-12-09 · **Decided by:** builder (N2.1), engineering call under D-10's rules
+
+**Context:** Attempt 1 (kernel version 1, tag `t2s-n21-v2`) failed at train-run-a after 0.26 min, before the first training step, on an environment error (Kaggle's torchao 0.10.0 under peft 0.21.2). Its zip (sha256 1c5c0381c7c5deba9eeb68dd9c14fa493e7b891c85ea0cd0b19f5755ac2f911d) holds session.json, a passing smoke report, the registry with one started run, and the two freezes. D-10 lands a failed run in results/n21 labelled partial, and the contract test fails on a committed partial run by design.
+**Decision:** The zip is not landed. The attempt is published as a logged attempt: a docs/compute-log.md row, the RUN-STATE history entry with the error, the versions, the step times, the smoke outcome and the zip's sha256. The measured result comes from the rerun at `t2s-n21-v3`, which lands in an empty results/n21.
+**Why:** It carries no measured number of TS-02 (no training step, no eval, no score), so there is nothing to publish beyond what the log rows say. Landing it in results/n21 would fail the contract test, and so every converge of N2.1, until the rerun replaced it, and D-10 never lands over an existing run, so the rerun would first have to move it aside. The results-are-published rule is met by the logged record.
+**Strongest argument against:** Results are published pass or fail, and the zip's own smoke report is the first evidence that vLLM 0.34.0 runs LoRA on a T4.
+**Why it loses:** the smoke outcome is quoted in RUN-STATE with the zip's hash, and the rerun publishes its own smoke report with the measured run, under the same checks.
+**Reopen if:** a failed attempt produces any measured TS-02 number (a training step, an eval pass or a score): then it lands partial under D-10.
 
 ## Owner-written decisions
 

@@ -159,3 +159,12 @@ It also found:
 - Partial outputs are written as they finish, and a test kills a later pass.
 - The contract test fails, rather than skips, on a committed failed or partial run.
 - A mutation count or "covered by" claim in RUN-STATE cites the log or the test that shows it, and keys are mutated one at a time with the "exactly these" pins deselected, so a behavioural test must catch each one.
+
+## L-17: The CPU suite's library versions hid a failure in the GPU environment's (N2.1 Kaggle attempt 1)
+
+**What happened:** The measured Kaggle run passed setup, the vLLM smoke and prep, then failed at train-run-a in 0.26 min: Kaggle's preinstalled torchao 0.10.0 made peft 0.21.2's `get_peft_model` raise ("Found an incompatible version of torchao") for every nn.Linear it wraps. Three pre-run reviews and the CPU suite passed, because the suite runs peft 0.22, which only warns, and has no torchao.
+**Why:** Setup checked imports and versions of the kernel's stack, not the call the run makes with it. The training path was first exercised in the target environment by the measured step itself, after the smoke.
+**Control:**
+- Setup runs the run's own library path, with the run's config, on a tiny CPU model in each environment the run uses (`t2s peft-check` in the kernel and in the vLLM venv), so a broken library or optional dependency fails setup in its first minutes, recorded as `failed_step: setup` (tests/test_n21_attempt1.py).
+- An optional dependency the run does not use and the target image ships is removed in setup and its absence asserted, rather than left to whatever version the image has.
+- A pre-run review lists the versions the target environment has (from the last session's freeze when there is one) next to the suite's, and names the calls whose behaviour differs between them.
