@@ -3,7 +3,7 @@ HAR-01	W0.1	green	logical=tests/test_w01_harness.py›"test_harness_self_tests_p
 TS-00	W0.1	green	logical=tests/test_w01_scaffold.py›"test_data_card_names_dataset_and_models_with_licences"; contract=tests/test_w01_harness.py›"test_ci_runs_ruff_and_pytest_on_every_push"; safety=tests/test_w01_scaffold.py›"test_prereg_states_the_owner_thresholds"	PRD, Tech Spec, LICENSE and docs/prereg.md committed before any measured run
 TS-01	N1.1	green	logical=tests/test_n11_pipeline.py›"test_cpu_smoke_pipeline_end_to_end"; contract=tests/test_n11_promote.py›"test_promotion_rule_matches_the_prereg_truth_table"; safety=tests/test_n11_evaluate.py›"test_untrusted_sql_cannot_escape_hang_or_exhaust_memory"	CPU smoke pipeline: prep → 2-step train on a tiny model → eval stub → run registry
 TS-02	N2.1	green	logical=tests/test_n21_pipeline.py›"test_n21_pipeline_end_to_end_on_cpu"; contract=tests/test_n21_baseline_run.py›"test_measured_baseline_is_committed_with_loss_curve_and_held_out_score"; safety=tests/test_n21_guards.py›"test_measured_run_refuses_unfilled_prereg_or_unpinned_data_and_never_bundles_weights"	1-GPU LoRA baseline: Loss curve and held-out score on Kaggle
-TS-03	N3.1	not-started		2-GPU scaling: FSDP or DeepSpeed ZeRO run; scaling efficiency vs ideal 2x; memory per GPU
+TS-03	N3.1	building		2-GPU scaling: FSDP or DeepSpeed ZeRO run; scaling efficiency vs ideal 2x; memory per GPU
 TS-04	N4.1	not-started		LoRA vs QLoRA: Memory, speed and quality table (full fine-tune of the smallest model if it fits)
 TS-05	N5.1	not-started		Promotion and multi-LoRA serving: Promotion rule blocks a bad adapter; multi-LoRA latency overhead measured with ibench
 TS-06	N6.1	not-started		Dashboard and docs: Pages dashboard, README, walkthrough GIF, diagrams, portfolio.yml
