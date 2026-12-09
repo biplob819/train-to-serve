@@ -153,7 +153,7 @@
 
 ## D-11: The promotion rule compares base (raw template) with run-a, fixed before the run (owner, 2026-12-07)
 
-**Date:** 2026-12-07 · **Decided by:** the owner, in session, before any measured run. He picked "Base raw vs run-a, fixed now (Recommended)" from the options the second pre-run review raised.
+**Date:** 2026-12-07 · **Decided by:** the owner, in session, before any measured run. The owner picked "Base raw vs run-a, fixed now (Recommended)" from the options the second pre-run review raised.
 
 **Context:** D-9's "Reopen if" let the owner decide what the promotion rule compares if the base model scored near zero under the raw template while base-chat did not, which is a choice made after seeing the results.
 **Decision:** The promotion decision compares the base model with the raw template against run-a (the LoRA adapter), whatever the scores are. The base model with its chat template is reported alongside as a secondary number, clearly labelled post hoc, and can't change the decision. The clause in D-9 that let the owner choose the comparison after the results is removed.
