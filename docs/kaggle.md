@@ -32,5 +32,5 @@ notebooks/kaggle/n31_lora_2gpu.ipynb keeps every N2.1 fix (the torchao removal a
 - The clone is in `/tmp/t2s-clone`, outside the saved folder (L-20), so only the two zips and `/kaggle/working/n31` are saved.
 - Setup stops before any install unless the clone's `docs/prereg.md` has the reviewed sha256 (`PREREG_SHA256`).
 - `OMP_NUM_THREADS=1` is set for every step, and each rank records it.
-- A step over budget gets SIGTERM, then SIGKILL 30 s later, sent to every process it started, torchrun's workers included. torch 2.11 starts the workers in their own sessions, so killing the process group is not enough (L-19). The wait for the step's output pipe is bounded, so the most an overrun step can take is its budget plus about 40 s.
+- A step over budget gets SIGTERM, then SIGKILL 30 s later, sent to every process it started, torchrun's workers included. torch 2.11 starts the workers in their own sessions, so killing the process group is not enough (L-19). The wait for the step's output pipe is bounded, so the most an overrun step can take is its budget plus about 40 s. A process is signalled only while it is still the one recorded: its PID and its start time must both match, so a reused PID is never hit, and neither is the kernel or its group. session.json records `pid_max`.
 

@@ -160,7 +160,13 @@ Each has options and the builder's recommendation; none was decided by the build
 ## For the write-up (pre-run review of t2s-n31-v1, minors with no code change)
 These go into the N3.1 page and case study as stated limits:
 - **Checkpoint saves sit inside the steady window (minor 1).** Both runs save a checkpoint every 250 steps, which puts saves at steps 250, 500 and 750 inside steps 26 to 1,000. N2.1 did the same. The save time counts in both R_2 and R_1. The write-up says so and gives the save times if the run files show them.
-- **Losses will not match bit for bit (minor 6).** On the CPU with gloo, 2 ranks and 1 rank with accumulation 2 logged identical losses. On CUDA, the all-reduce's reduction order and fp16 arithmetic differ between the runs, so the loss curves agree only closely. Comparability rests on the per-step token counts, which must be identical, and never on the losses.
+- **Losses will not match bit for bit (minor 6; reworded after the re-check).** The main cause is LoRA dropout (0.05):
+  - on 2 GPUs, both ranks start from seed 0, so their dropout streams are identical and the two micro-batches of a step get the same masks;
+  - on 1 GPU, the step's second micro-batch continues the one stream, so it gets different masks;
+  - the all-reduce's reduction order and fp16 arithmetic come second.
+
+  The CPU check that gave identical losses ran with dropout 0. So the two loss curves agree only closely. Comparability rests on the per-step token counts, which must be identical, never on the losses.
+- **OMP_NUM_THREADS differs from N2.1's run-a (minor 6, note).** The same-session 1-GPU run now sets `OMP_NUM_THREADS=1`, and N2.1's run-a did not. This touches only the cross-session check against run-a, which is reported and not judged. The efficiency compares the two N3.1 runs, which both run with 1.
 - **A guard trip lands partial with no verdict (minor 7).** If a run stops on a guard (non-finite loss, projected over budget, a world-size or wrapper mismatch), it writes no train summary. The session then lands partial, the scaling report gives no E and no PASS or FAIL, and the page publishes it as a failed run (L-15). Nothing is extrapolated from the steps that ran.
 
 The review's fixes that did change code: B1 and M1 (L-19, L-20), plus minors 2 (`OMP_NUM_THREADS=1` for both runs, recorded per rank and checked by the landing), 3 (setup checks the prereg's sha256 against `PREREG_SHA256` before any install) and 5 (the dist-check reads the model config for the LoRA size before the process group starts).

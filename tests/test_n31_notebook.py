@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -220,7 +221,8 @@ def test_the_session_record_has_what_the_landing_reads(tmp_path):
     s = ns.write_session()
     assert set(s) >= {"provider", "tag", "commit", "driver_cuda", "gpus", "gpu_topology", "cuda_visible_devices",
                       "cuda_device_order", "kernel_python", "kernel_packages", "sqlite", "cpu", "steps_min",
-                      "prereg_sha256", "failed_step", "error", "error_tail", "session_hours", "finished_at"}
+                      "prereg_sha256", "failed_step", "error", "error_tail", "session_hours", "finished_at",
+                      "pid_max"}
     assert s["cuda_visible_devices"] == "0,1" and s["cuda_device_order"] == "PCI_BUS_ID"
 
 
@@ -341,8 +343,72 @@ def test_the_kill_settings_are_bounded_and_documented():
     ns_src = _cells()[1][0]
     assert re.search(r"^KILL_GRACE_S = 30\b", ns_src, re.MULTILINE)
     assert re.search(r"^PIPE_JOIN_S = \d+\b", ns_src, re.MULTILINE)
-    assert "start_new_session=True" in ns_src and "children(recursive=True)" in ns_src
+    assert "start_new_session=True" in ns_src
+    assert '"create_time"' in ns_src and '"lstart="' in ns_src, "processes are known by PID and start time"
     assert "L-19" in ns_src
+
+
+# ---------- re-check minor: a reused PID is never signalled, nor the kernel ----------
+# run() keeps every process it saw under the step (hundreds, with each rank's nvidia-smi calls). If PIDs wrap during
+# the session, a recorded PID may belong to another process by the cleanup; signalling it could hit the kernel or an
+# unrelated group, and then no zip is written. A process is known by its PID and its start time.
+
+@pytest.mark.parametrize("finder", ["psutil", "ps"])
+def test_a_stale_pid_reused_by_a_new_process_is_never_signalled(tmp_path, monkeypatch, finder):
+    if finder == "ps":
+        monkeypatch.setitem(sys.modules, "psutil", None)
+    ns = _helpers(tmp_path)
+    first = subprocess.Popen(["sleep", "30"])
+    stale = ns._process_table()[first.pid][1]
+    first.kill()
+    first.wait()
+    time.sleep(1.2)  # ps start times have 1 s resolution
+    later = subprocess.Popen(["sleep", "30"])
+    done = subprocess.Popen(["true"])
+    done.wait()  # the step's own process, already reaped: its PID is no longer ours either
+    try:
+        # `later` stands where a reused PID would: its PID, with the start time recorded for the earlier process
+        ns._signal_tree(done, {(later.pid, stale)}, signal.SIGKILL)
+        time.sleep(0.3)
+        assert later.poll() is None, "a process that only shares a recorded PID was signalled"
+        ns._signal_tree(done, {(later.pid, ns._process_table()[later.pid][1])}, signal.SIGKILL)
+        later.wait(timeout=5)
+        assert later.returncode == -signal.SIGKILL, "the same process (PID and start time) is signalled"
+    finally:
+        if later.poll() is None:
+            later.kill()
+
+
+@pytest.mark.parametrize("finder", ["psutil", "ps"])
+def test_the_kernel_and_its_group_are_never_signalled(tmp_path, monkeypatch, finder):
+    if finder == "ps":
+        monkeypatch.setitem(sys.modules, "psutil", None)
+    ns = _helpers(tmp_path)
+    got = []
+    old = signal.signal(signal.SIGUSR1, lambda *_: got.append(1))
+    child = subprocess.Popen(["sleep", "30"])  # in this process's own group
+    try:
+        table = ns._process_table()
+        me, kid = (os.getpid(), table[os.getpid()][1]), (child.pid, table[child.pid][1])
+        ns._signal_tree(child, {me, kid}, signal.SIGUSR1)
+        child.wait(timeout=5)  # the child itself is signalled (SIGUSR1 ends a sleep)
+        time.sleep(0.2)
+        assert got == [], "the kernel's own PID or process group was signalled"
+    finally:
+        signal.signal(signal.SIGUSR1, old)
+        if child.poll() is None:
+            child.kill()
+
+
+def test_the_session_records_pid_max(tmp_path):
+    ns = _helpers(tmp_path)
+    assert ns.PID_MAX_PATH == "/proc/sys/kernel/pid_max"
+    f = tmp_path / "pid_max"
+    f.write_text("32768\n")
+    ns.PID_MAX_PATH = str(f)
+    assert ns.write_session()["pid_max"] == 32768
+    ns.PID_MAX_PATH = str(tmp_path / "absent")
+    assert ns.write_session()["pid_max"] is None
 
 
 # ---------- M1: the clone is never saved as the kernel's output (voice-rag-reference L-18; here L-20) ----------

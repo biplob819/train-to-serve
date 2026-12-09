@@ -225,7 +225,11 @@ def breaks() -> list[Break]:
                           ("scan-tree", "seen |= _descendants(p.pid)", "seen |= set()"),
                           # the reviewed bug: only the step's own process group is signalled (the SIGKILL in
                           # _stop is doubled by run()'s final kill on purpose, so a break of either alone survives)
-                          ("signal-every-process", "own = os.getpgid(0)", "own = os.getpgid(0); pids = set()"),
+                          ("signal-every-process", "own = os.getpgid(0)", "own = os.getpgid(0); handles = set()"),
+                          # re-check minor: a recorded PID reused by another process, and the kernel itself
+                          ("same-process", "table[pid][1] == start and ", ""),
+                          ("never-the-kernel", "if pid != me and pid in table", "if pid in table"),
+                          ("pid-max", "_pid_max(),", "None,"),
                           ("pipe-wait-bounded", "end = time.time() + PIPE_JOIN_S", "end = time.time() + 3600"),
                           ("overrun-raises", "    if over:", "    if False:"),
                           ("clone-outside", r'CLONE_DIR = \"/tmp/t2s-clone\"', r'CLONE_DIR = \"/kaggle/working\"'),

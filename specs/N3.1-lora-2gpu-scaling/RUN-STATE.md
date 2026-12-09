@@ -1,6 +1,6 @@
 # N3.1 run state
 
-**Now:** the fixes from the pre-run review of `t2s-n31-v1` (NOT READY: B1, M1 and minors 2, 3 and 5) are built. The local tag `t2s-n31-v1` has been moved to the fix commit; it was never pushed. Next: a fresh pre-run review (L-9) of the moved tag. On READY, D-16's standing go covers pushing main and the tag, then one saved Kaggle version (Save Version → Save & Run All). No Kaggle time spent.
+**Now:** the fixes from the pre-run review of `t2s-n31-v1` (NOT READY: B1, M1 and minors 2, 3 and 5) are built. The re-check came back READY; its one new minor (PID identity) is fixed, and the local tag `t2s-n31-v1` has been moved to that commit. It was never pushed. Next: once the review confirms this commit, D-16's standing go covers pushing main and the tag, then one saved Kaggle version (Save Version → Save & Run All). No Kaggle time spent.
 
 ## History
 - 2026-12-09: node started from main at db2f082 (N2.1 green). CPU experiments on Kaggle's library versions (scratch venv: python 3.13, torch 2.11.0, transformers 5.20.2, peft 0.21.2, accelerate 1.15.0) and on this suite's (spec.md, "DDP, FSDP..."): 2 gloo processes with accumulation 1 and 1 process with accumulation 2 consume the same micro-batches and log bit-identical losses inside an epoch; the Trainer ignores an FSDP config on this CPU and wraps DDP silently; FSDP2 `fully_shard` with a CPU mesh runs a frozen fp16 base with fp32 LoRA.
@@ -26,3 +26,12 @@
   - 11 new breaks (`N-scan-tree`, `N-signal-every-process`, `N-pipe-wait-bounded`, `N-overrun-raises`, `N-clone-outside`, `N-prereg-sha`, `N-omp-one`, `L-omp-num-threads`, `T-omp-recorded`, `DC-lora-before-pg`, and the earlier `D-dist-check-timeout`). A first form of the kill break, which removed `_stop`'s SIGKILL, survived: `run()`'s final kill covers the same processes by design. It was replaced by a break that reproduces the reviewed bug.
   - Suite: 1266 passed, 1 skipped in 143 s. Ruff passed.
   - Full break pass after the fixes: 134 of 134 caught, 0 survived, 0 errors, 0 timeouts. Log: `ts-n31/mut-rev-full.log` in the session scratchpad.
+- 2026-12-09: the re-check of 2d073fe came back READY, with one new minor. `run()`'s list holds hundreds of short-lived PIDs, and a PID that wrapped could have pointed the cleanup at the kernel or an unrelated group. The fix:
+  - processes are known by PID and start time (psutil's create time, or ps's lstart), and only a process that is still that same one is signalled;
+  - the kernel's PID and group are never signalled;
+  - session.json records `pid_max`.
+  - Minor 6 in spec.md is reworded: LoRA dropout is the main cause of the loss differences. The 1-GPU run's `OMP_NUM_THREADS=1`, which N2.1's run-a did not have, is noted.
+  - Tests first: 6 cases fail on 2d073fe (log `ts-n31/pid-tests-first.log`).
+  - 3 new breaks. The full pass caught 137 of 137, with 0 survived, 0 errors and 0 timeouts (log `ts-n31/mut-pid-full.log`).
+  - The suite gave 1271 passed, 1 skipped in 147 s, and ruff passed.
+  - The local tag was moved again; it was never pushed.
