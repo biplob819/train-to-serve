@@ -175,6 +175,13 @@
 **Why it loses:** the smoke outcome is quoted in RUN-STATE with the zip's hash, and the rerun publishes its own smoke report with the measured run, under the same checks.
 **Reopen if:** a failed attempt produces any measured TS-02 number (a training step, an eval pass or a score): then it lands partial under D-10.
 
+## D-13: The gold-exclusion limit is 1% of the held-out rows (owner, 2026-12-09)
+
+**Date:** 2026-12-09 · **Decided by:** the owner, in session, choosing "Keep 1% (Recommended)" from the options a pre-run review raised (the limit had been a builder's guard, not in the prereg).
+
+**Decision:** a measured N2.1 run whose gold SQL times out or errors on 1% or more of the 3,579 held-out rows (36 rows or more) cannot make TS-02 green; the contract test (tests/test_n21_baseline_run.py) enforces it. The excluded count is published with the run either way.
+**Also confirmed the same day:** D-12 (attempt 1 logged, not landed), the owner choosing "Keep it as is (Recommended)".
+
 ## Owner-written decisions
 
 The owner writes these entries in the owner's own words, once the evidence exists. Build sessions leave them alone and never draft them.
