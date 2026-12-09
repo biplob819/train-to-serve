@@ -168,3 +168,15 @@ It also found:
 - Setup runs the run's own library path, with the run's config, on a tiny CPU model in each environment the run uses (`t2s peft-check` in the kernel and in the vLLM venv), so a broken library or optional dependency fails setup in its first minutes, recorded as `failed_step: setup` (tests/test_n21_attempt1.py).
 - An optional dependency the run does not use and the target image ships is removed in setup and its absence asserted, rather than left to whatever version the image has.
 - A pre-run review lists the versions the target environment has (from the last session's freeze when there is one) next to the suite's, and names the calls whose behaviour differs between them.
+
+## L-18: A test parametrized over a guard's own key list cannot catch a key dropped from it (N3.1 break pass)
+
+**What happened:** The first single-key break pass of N3.1's new guards (harness/mutate_n31.py, 2026-12-09) caught 75 of 123 breaks; 48 survived, with the whole suite green. None was a missing guard. Each was a test that could not fail:
+- tests parametrized over `land_n31.SESSION_KEYS` or a fixture edit that lists every kernel package in one message: dropping a key from the tuple dropped its own test case;
+- tampered values that a second check also refused (a step-token sum and the rank sums, a summary's world size and scaling.json's recomputation), asserted only as "some problem mentions the word";
+- refusals no test reached: the `--prereg` flag sat behind the data-hash check, and the FSDP unknown-key check, rank 0 owning the registry, the epoch check on two ranks and the wrapper check inside `train` had no test.
+**Why:** The tests were written from the code's own lists and asserted the topic of a problem, not which check raised it.
+**Control:**
+- A test of a required-key list holds its own literal list (tests/test_n31_land.py `SESSION_REQUIRED`), so shrinking the code's tuple fails a test.
+- A tamper test asserts the message of the check it targets (a prefix such as `train_summary run-2gpu steps`), and where two checks overlap, a case is built that only one of them sees (tokens moved between steps keep every sum; configs that differ outside the distribution keys while each summary matches its own config).
+- Every new guard is in the break script before the node converges, and the counts quoted in RUN-STATE come from its final full pass with the log path.
