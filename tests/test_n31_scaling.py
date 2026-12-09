@@ -128,7 +128,7 @@ def test_the_step_tokens_must_add_up_to_the_summary_s_consumed_tokens(tmp_path):
     s["consumed_tokens"] += 100
     f.write_text(json.dumps(s))
     r = _rep(root, c1, c2)
-    assert r["comparable"] is False and any("consumed_tokens" in p for p in r["problems"])
+    assert r["comparable"] is False and any("step tokens add up" in p for p in r["problems"])
 
 
 def test_the_ranks_must_add_up_to_the_totals(tmp_path):
@@ -212,3 +212,57 @@ def test_the_metric_definition_is_published_with_the_numbers(tmp_path):
     r = _rep(root, c1, c2)
     assert "steps 26 to 30" in r["metric"] and "2 x R_1" in r["metric"]
     assert r["simulated"] is False and r["runs"][TWO]["run_id"] == "r2"
+
+
+def _rows(path):
+    return [json.loads(x) for x in Path(path).read_text().splitlines()]
+
+
+def _write_rows(path, rows):
+    Path(path).write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+@pytest.mark.parametrize("key", ["tokens", "padded_tokens"])
+def test_tokens_moved_between_steps_keep_the_sums_but_are_not_the_same_work(tmp_path, key):
+    """Every total still adds up; only the step-for-step comparison sees it."""
+    root, c1, c2 = _results(tmp_path)
+    f = root / "runs" / ONE / "step_tokens.jsonl"
+    rows = _rows(f)
+    rows[0][key] += 5
+    rows[1][key] -= 5
+    _write_rows(f, rows)
+    r = _rep(root, c1, c2)
+    assert r["comparable"] is False and any(p.startswith("step 1:") for p in r["problems"]), r["problems"]
+
+
+def test_padded_step_tokens_must_add_up_even_when_both_runs_agree(tmp_path):
+    root, c1, c2 = _results(tmp_path)
+    for label in (ONE, TWO):
+        f = root / "runs" / label / "step_tokens.jsonl"
+        rows = _rows(f)
+        rows[0]["padded_tokens"] += 5
+        _write_rows(f, rows)
+    r = _rep(root, c1, c2)
+    assert any("padded step tokens do not add up" in p for p in r["problems"]), r["problems"]
+
+
+def test_a_summary_s_world_size_or_global_batch_alone_is_checked(tmp_path):
+    root, c1, c2 = _results(tmp_path)
+    f = root / "runs" / TWO / "train_summary.json"
+    s = json.loads(f.read_text())
+    s["world_size"] = 1
+    f.write_text(json.dumps(s))
+    assert any("world_size 1 with 2 ranks" in p for p in _rep(root, c1, c2)["problems"])
+    s["world_size"], s["global_batch"] = 2, 32
+    f.write_text(json.dumps(s))
+    assert any("global batch 32" in p for p in _rep(root, c1, c2)["problems"])
+
+
+def test_configs_that_differ_outside_the_distribution_keys_are_not_comparable(tmp_path):
+    """Each summary is its own config's run, but the two configs are not the same training (another lr)."""
+    c1, c2 = train.load_config(h.CFG_1GPU), train.load_config(h.CFG_DDP)
+    c2["train"]["lr"] = 1e-4
+    h.fake_run(tmp_path, ONE, c1, world=1, s_per_step=3.65, run_id="r1")
+    h.fake_run(tmp_path, TWO, c2, world=2, s_per_step=2.0, run_id="r2")
+    r = _rep(tmp_path, c1, c2)
+    assert r["comparable"] is False and any(p.startswith("configs: train.lr") for p in r["problems"]), r["problems"]

@@ -82,7 +82,8 @@ def test_each_slot_empty_is_refused(tmp_path, label):
 @pytest.mark.parametrize("label", list(guards.N31_SLOTS))
 def test_each_slot_left_owner_to_set_is_refused(tmp_path, label):
     root = _root(tmp_path, _amendment({**FILLED, label: "OWNER TO SET"}))
-    assert any("OWNER TO SET" in p for p in guards.n31_prereg_problems(_cfgs(), root)), label
+    problems = guards.n31_prereg_problems(_cfgs(), root)
+    assert any(f"'{label}'" in p and "OWNER TO SET" in p for p in problems), (label, problems)  # names the slot
 
 
 @pytest.mark.parametrize("label, value, cfg", [
@@ -106,7 +107,8 @@ def test_both_strategies_pass_a_slot_that_names_both(tmp_path):
 def test_the_amendment_ends_at_the_next_section(tmp_path):
     later = "\n## Amendment 2: something else\n\n- **Strategy**: later text\n"
     root = _root(tmp_path, _amendment({k: v for k, v in FILLED.items() if k != "Strategy"}) + later)
-    assert any("'Strategy'" in p for p in guards.n31_prereg_problems(_cfgs(), root))
+    assert any("no slot 'Strategy'" in p for p in guards.n31_prereg_problems(_cfgs(), root)), \
+        "Amendment 2's Strategy line is not the N3.1 slot"
 
 
 def test_a_base_prereg_slot_is_refused_first(tmp_path):
@@ -156,6 +158,14 @@ def test_t2s_train_refuses_an_n31_config_and_the_prereg_flag_without_loading_any
                   str(tmp_path / "o")]):
         with pytest.raises(guards.RefusedRun):
             cli.main(argv)
+    # With the committed held-out data, the amendment alone is what refuses: the flag must reach the guard.
+    manifest = __import__("json").loads((ROOT / "results" / "data" / "gretel_manifest.json").read_text())
+    good = types.SimpleNamespace(data_hash=manifest["data_hash"], splits={"eval": [None] * manifest["counts"]["eval"]})
+    monkeypatch.setattr(cli.data, "read_prepared", lambda path: good)
+    for argv in (["train", "--config", str(CFG_DDP), "--data", "d", "--out", str(tmp_path / "o")],
+                 ["train", "--config", str(CFG_1GPU), "--prereg", "n31", "--data", "d", "--out", str(tmp_path / "o")]):
+        with pytest.raises(guards.RefusedRun, match="Amendment 1"):
+            cli.main(argv)
 
 
 def test_t2s_dist_check_and_scaling_report_refuse_without_loading_anything(monkeypatch, tmp_path):
@@ -174,3 +184,30 @@ def test_owner_to_set_is_an_unfilled_slot_in_the_w01_check_too():
 
     assert w01.PLACEHOLDER.pattern == guards.PLACEHOLDER.pattern, "one unfilled-slot pattern for prereg everywhere"
     assert re.search(guards.PLACEHOLDER, "x OWNER TO SET y")
+
+
+def test_measured_n31_runs_refuse_without_the_amendment_or_on_the_wrong_world_or_wrapper(tmp_path):
+    """TS-03's safety proof: no measured N3.1 step runs on a missing, unfilled or disagreeing amendment, on a launch
+    that is not the config's world, with two GPUs visible to a 1-GPU run, or under another wrapper than the config's
+    strategy."""
+    from t2s import dist
+
+    ddp, one = train.load_config(CFG_DDP), train.load_config(CFG_1GPU)
+    for i, amendment in enumerate((None, "## Amendment 1" + DRAFT.read_text().split("## Amendment 1", 1)[1],
+                                   _amendment({**FILLED, "Steps": "300"}))):
+        root = _root(tmp_path / f"case{i}", amendment)
+        with pytest.raises(guards.RefusedRun):
+            guards.check_n31_configs([ddp, one], root)
+    guards.check_n31_configs([ddp, one], _root(tmp_path / "ok", _amendment(FILLED)))
+    with pytest.raises(dist.WorldMismatch, match="world size 1"):
+        dist.check_world(ddp, 1, 2)
+    with pytest.raises(dist.WorldMismatch, match="DataParallel"):
+        dist.check_world(one, 1, 2)
+    dist.check_world(one, 1, 1)
+    dist.check_world(ddp, 2, 2)
+
+    class FullyShardedDataParallel:  # a stand-in: the class name is what the check reads
+        pass
+
+    assert dist.wrapper_problem("ddp", FullyShardedDataParallel()) is not None
+    assert dist.wrapper_problem("ddp", object()) is not None and dist.wrapper_problem("none", object()) is None

@@ -234,3 +234,64 @@ def test_the_tiny_lora_size_matches_peft(tmp_path):
 def test_the_launch_needs_no_shell_and_uses_this_python():
     argv = dist.torchrun_argv(2, ["dist-check"])
     assert argv[0] == sys.executable
+
+
+def test_an_unknown_fsdp_setting_is_refused_not_dropped():
+    _, _, fsdp = _cfgs()
+    fsdp["dist"]["fsdp"]["cpu_offload"] = True
+    with pytest.raises(ValueError, match="cpu_offload"):
+        dist.dist_training_kwargs(fsdp)
+
+
+def _tiny(tmp_path, real, **over):
+    import n31_helpers
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    return train.load_config(n31_helpers.tiny_config(tmp_path, real, "tiny.yaml", **over)), \
+        __import__("t2s.data", fromlist=["read_prepared"]).read_prepared(n31_helpers.prepared(tmp_path))
+
+
+def test_only_rank_0_writes_the_registry(monkeypatch, tmp_path):
+    from t2s.registry import Registry
+
+    cfg, prepared = _tiny(tmp_path, CFG_1GPU)
+    monkeypatch.setattr(train, "build_base", lambda c: (_ for _ in ()).throw(AssertionError("model loaded")))
+    with pytest.raises(ValueError, match="only rank 0"):
+        train.train(cfg, prepared, tmp_path / "o", None)  # rank 0 without the registry
+    ddp, _ = _tiny(tmp_path / "b", CFG_DDP)
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    monkeypatch.setenv("RANK", "1")
+    monkeypatch.setenv("LOCAL_RANK", "1")
+    with Registry(tmp_path / "r.sqlite") as reg, pytest.raises(ValueError, match="only rank 0"):
+        train.train(ddp, prepared, tmp_path / "o", reg)  # rank 1 with one
+
+
+def test_train_refuses_more_than_one_epoch_on_two_ranks_before_training(monkeypatch, tmp_path):
+    from t2s.registry import Registry
+
+    ddp, prepared = _tiny(tmp_path, CFG_DDP, max_steps=1000)
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    monkeypatch.setenv("RANK", "0")
+    monkeypatch.setenv("LOCAL_RANK", "0")
+    import transformers
+
+    monkeypatch.setattr(transformers, "Trainer", None)  # never reached
+    with Registry(tmp_path / "r.sqlite") as reg, pytest.raises(dist.WorldMismatch, match="one epoch"):
+        train.train(ddp, prepared, tmp_path / "o", reg)
+
+
+def test_train_stops_when_the_trainer_wrapped_another_strategy(monkeypatch, tmp_path):
+    """The check runs on the model the Trainer really wrapped, at the start of training."""
+    from t2s.registry import Registry
+
+    cfg, prepared = _tiny(tmp_path, CFG_1GPU)
+    seen = []
+
+    def wrong(backend, model):
+        seen.append((backend, type(model).__name__))
+        return "wrapped as something else"
+
+    monkeypatch.setattr(dist, "wrapper_problem", wrong)
+    with Registry(tmp_path / "r.sqlite") as reg, pytest.raises(dist.WorldMismatch, match="something else"):
+        train.train(cfg, prepared, tmp_path / "o", reg)
+    assert seen and seen[0][0] == "none" and "Peft" in seen[0][1]

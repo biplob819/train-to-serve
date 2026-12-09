@@ -196,12 +196,27 @@ def test_each_required_file_is_required_in_a_full_run(tmp_path, built, rel):
     assert not out.landed and any(rel in p for p in out.problems), (rel, out.problems)
 
 
-@pytest.mark.parametrize("key", land_n31.SESSION_KEYS)
+# What the landing, the compute-log row and the contract read from session.json (a list of its own, so dropping a
+# key from land_n31.SESSION_KEYS cannot drop its test too).
+SESSION_REQUIRED = ["provider", "tag", "commit", "prereg_sha256", "failed_step", "error", "gpus", "driver_cuda",
+                    "gpu_topology", "cuda_visible_devices", "cuda_device_order", "kernel_python", "kernel_packages",
+                    "steps_min", "session_hours", "finished_at"]
+
+
+@pytest.mark.parametrize("key", SESSION_REQUIRED)
 def test_each_session_key_is_required(tmp_path, built, key):
     root, expect = built
     _edit(root / "session.json", lambda s: s.pop(key))
     out, _ = _land(tmp_path, root, expect)
-    assert not out.landed and any(key in p for p in out.problems), (key, out.problems)
+    assert not out.landed and f"session.json has no {key}" in out.problems, (key, out.problems)
+
+
+@pytest.mark.parametrize("package", ["torch", "transformers", "peft", "accelerate", "torchao_removed"])
+def test_each_kernel_package_version_is_required(tmp_path, built, package):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s["kernel_packages"].pop(package))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any("kernel_packages lacks" in p for p in out.problems), (package, out.problems)
 
 
 @pytest.mark.parametrize("key, value, needle", [
@@ -223,12 +238,16 @@ def test_a_session_that_is_not_this_run_is_refused(tmp_path, built, key, value, 
     ("run-2gpu", "data_hash", "e" * 64, "data_hash"), ("run-2gpu", "model_revision", "f" * 40, "model_revision"),
     ("run-2gpu", "world_size", 1, "world_size"), ("run-2gpu", "wrapper", "none", "wrapper"),
     ("run-1gpu", "wrapper", "ddp", "wrapper"), ("run-2gpu", "gpu_samples", 0, "gpu_samples"),
+    ("run-2gpu", "label", "run-x", "label"), ("run-1gpu", "model", "Qwen/Qwen2.5-0.5B-Instruct", "model"),
+    ("run-2gpu", "steps", 999, "steps"), ("run-1gpu", "fp16", False, "fp16"),
 ])
 def test_a_run_summary_that_is_not_this_run_is_refused(tmp_path, built, label, key, value, needle):
+    """Refused by the summary check itself (scaling.json's recomputation may refuse it too)."""
     root, expect = built
     _edit(root / "runs" / label / "train_summary.json", lambda s: s.__setitem__(key, value))
     out, _ = _land(tmp_path, root, expect)
-    assert not out.landed and any(needle in p for p in out.problems), (label, key, out.problems)
+    assert not out.landed and any(p.startswith(f"train_summary {label} {needle} ") for p in out.problems), \
+        (label, key, out.problems)
 
 
 def test_every_rank_must_be_a_t4_with_memory_recorded(tmp_path, built):
@@ -258,18 +277,20 @@ def test_an_edited_scaling_report_is_refused(tmp_path, built):
     assert not out.landed and any("scaling.json" in p and "efficiency" in p for p in out.problems)
 
 
-def test_a_failed_dist_check_is_refused_in_a_full_run(tmp_path, built):
+@pytest.mark.parametrize("key, value", [("ok", False), ("problems", ["nccl hung"]), ("world_size", 1),
+                                        ("backend", "gloo"), ("simulated", True)])
+def test_a_failed_dist_check_is_refused_in_a_full_run(tmp_path, built, key, value):
     root, expect = built
-    _edit(root / "dist_check.json", lambda d: d.update(ok=False, problems=["nccl hung"]))
+    _edit(root / "dist_check.json", lambda d: d.update({key: value}))
     out, _ = _land(tmp_path, root, expect)
-    assert not out.landed and any("dist_check" in p for p in out.problems)
+    assert not out.landed and any(p.startswith(f"dist_check.json {key} ") for p in out.problems), out.problems
 
 
 def test_registry_run_ids_must_be_the_summaries(tmp_path, built):
     root, expect = built
     _edit(root / "runs" / "run-1gpu" / "train_summary.json", lambda s: s.__setitem__("run_id", "someone-else"))
     out, _ = _land(tmp_path, root, expect)
-    assert any("registry" in p for p in out.problems)
+    assert any("registry.sqlite has no run 'someone-else'" in p for p in out.problems), out.problems
 
 
 def test_a_failed_step_lands_partial_with_only_earlier_files(tmp_path, built):
@@ -326,6 +347,16 @@ def test_a_prereg_edited_after_the_tag_is_refused(tmp_path, built, repo):
 def test_a_tag_whose_prereg_has_no_filled_amendment_is_refused(tmp_path_factory):
     r = _repo(tmp_path_factory.mktemp("unfilled"), filled=False)
     with pytest.raises(land_n31.Refused, match="Amendment 1"):
+        land_n31.expectations(r, TAG)
+
+
+def test_a_tag_whose_amendment_has_an_unfilled_slot_is_refused(tmp_path_factory):
+    r = tmp_path_factory.mktemp("half")
+    _repo(r)
+    (r / "docs" / "prereg.md").write_text(_prereg().replace("- **Repeats**: one each", "- **Repeats**: OWNER TO SET"))
+    _git(r, "commit", "-q", "-am", "unfilled")
+    _git(r, "tag", "-f", TAG)
+    with pytest.raises(land_n31.Refused, match="prereg at t2s-n31-v1.*Repeats"):
         land_n31.expectations(r, TAG)
 
 
