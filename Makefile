@@ -1,8 +1,9 @@
-# CPU targets for N1.1; N2.1's, N3.1's and N4.1's GPU targets run on Kaggle through notebooks/kaggle/ (n21_lora_1gpu,
-# n31_lora_2gpu, n41_lora_vs_qlora).
+# CPU targets for N1.1; N2.1's, N3.1's, N4.1's and N5.1's GPU targets run on Kaggle through notebooks/kaggle/
+# (n21_lora_1gpu, n31_lora_2gpu, n41_lora_vs_qlora, n51_promote_serve).
 TEST = PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts= -p xdist.plugin -n 4 --dist loadfile
 .PHONY: prep smoke test lint train-1gpu eval-1gpu score-1gpu land dist-check-2gpu train-2gpu scaling-2gpu land-n31 \
-	quant-check-n41 train-lora-n41 train-qlora-n41 eval-n41 method-report-n41 full-fit-n41 land-n41
+	quant-check-n41 train-lora-n41 train-qlora-n41 eval-n41 method-report-n41 full-fit-n41 land-n41 \
+	adapters-n51 corrupt-n51 eval-n51 gate-n51 serve-bench serve-report land-n51
 prep:  ## download gretelai/synthetic_text_to_sql, filter, split, hash -> data/processed (network)
 	uv run python -m t2s prep --source hf --out data/processed
 smoke:  ## CPU smoke on the committed fixture -> tmp/smoke (no network)
@@ -47,3 +48,21 @@ full-fit-n41:  ## N4.1: the full fine-tune memory-fit probe, Qwen2.5-0.5B on the
 land-n41:  ## N4.1: validate the Kaggle zip and land it in results/n41 (ZIP=path/to/n41_results.zip)
 	@test -n "$(ZIP)" || { echo "usage: make land-n41 ZIP=path/to/n41_results.zip"; exit 2; }
 	uv run python -m t2s land "$(ZIP)" --node N4.1
+N51 = --serve-config configs/serve/multilora.yaml
+N51_ADAPTERS ?= tmp/n51/adapters
+adapters-n51:  ## N5.1: the candidates' adapters from SEARCH (Kaggle: /kaggle/input), sha256 checked (needs Amendment 3)
+	python -m t2s adapters-fetch $(N51) --search $(or $(SEARCH),/kaggle/input) --out $(N51_ADAPTERS) --report results/n51/adapters.json
+corrupt-n51:  ## N5.1: the deliberately bad adapter from its source adapter (the config's recipe)
+	python -m t2s corrupt-adapter $(N51) --adapters $(N51_ADAPTERS) --report results/n51/bad_adapter.json
+eval-n51:  ## N5.1: base, the three candidates and the bad adapter in one vLLM engine
+	CUDA_VISIBLE_DEVICES=0 python -m t2s generate --config configs/train/lora_1gpu.yaml --prereg n51 --data data/processed --results results/n51 --engine vllm --pass base --pass run-a=$(N51_ADAPTERS)/run-a --pass run-2gpu=$(N51_ADAPTERS)/run-2gpu --pass run-qlora=$(N51_ADAPTERS)/run-qlora --pass bad=$(N51_ADAPTERS)/bad
+gate-n51:  ## N5.1: score the passes and run the promotion gate (results/n51/gate.json; CPU)
+	python -m t2s gate $(N51) --data data/processed --results results/n51
+serve-bench:  ## N5.1: one serving setup through ibench (SETUP=base|single|multi|base-again; Kaggle)
+	@test -n "$(SETUP)" || { echo "usage: make serve-bench SETUP=base|single|multi|base-again"; exit 2; }
+	CUDA_VISIBLE_DEVICES=0 python -m t2s serve-bench $(N51) --setup $(SETUP) --data data/processed --adapters $(N51_ADAPTERS) --results results/n51
+serve-report:  ## N5.1: p50/p95 per setup and level and the multi-LoRA overhead (results/n51/serving.json; CPU)
+	python -m t2s serve-report $(N51) --results results/n51
+land-n51:  ## N5.1: validate the Kaggle zip and land it in results/n51 (ZIP=path/to/n51_results.zip)
+	@test -n "$(ZIP)" || { echo "usage: make land-n51 ZIP=path/to/n51_results.zip"; exit 2; }
+	uv run python -m t2s land "$(ZIP)" --node N5.1
