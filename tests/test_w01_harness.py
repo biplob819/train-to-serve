@@ -60,7 +60,11 @@ def _live_lines(text: str) -> list[str]:
 
 
 # Plugins never autoload (an installed pytest11 plugin could rewrite outcomes); needed ones are named with -p.
-PLUGINS = " -p pytest_asyncio.plugin" if "pytest-asyncio" in (ROOT / "pyproject.toml").read_text() else ""
+# D-21 (N5.1 minor M2): pytest-xdist runs the suite in 4 worker processes, named with -p like any other plugin, so
+# the suite stays under the 4-minute limit without dropping or marking any test.
+_PYPROJECT = (ROOT / "pyproject.toml").read_text()
+PLUGINS = (" -p pytest_asyncio.plugin" if "pytest-asyncio" in _PYPROJECT else "") + \
+    (" -p xdist.plugin -n 4" if "pytest-xdist" in _PYPROJECT else "")
 TEST_CMD = f"PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts={PLUGINS}"
 
 ALLOWED_CI_STEPS = [

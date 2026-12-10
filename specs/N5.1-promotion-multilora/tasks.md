@@ -6,5 +6,5 @@
 4. Build: src/t2s/gate.py, serve.py, adapters.py, land_n51.py, guards.py (Amendment 3), cli.py; configs/serve/multilora.yaml; Makefile targets; the minors.
 5. Kaggle notebook notebooks/kaggle/n51_promote_serve.ipynb (TAG and PREREG_SHA256 left unset until the owner's answers and the pre-run review).
 6. harness/mutate_n51.py: single-key breaks of the new guards and refusals in a scratch copy; counts in RUN-STATE with the log.
-7. Decision D-21 (the builder's design) and D-22 (M2's parallel test run), changelog `[N5.1]`, docs/kaggle.md, TS-05 proof cell (row stays `building`).
+7. Decision D-21 (M2: the parallel test run) and D-22 (the builder's N5.1 design), changelog `[N5.1]`, docs/kaggle.md, TS-05 proof cell (row stays `building`).
 8. Full suite, ruff, `node_converge.py N5.1`; commits per step. Not in this session: the owner's answers, the filled amendment, the tag, the pre-run review (L-9), the orchestrator's kernel_sources step, the push, the Kaggle run, landing, the verifier.

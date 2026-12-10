@@ -282,6 +282,19 @@ The pushes after 2026-12-05 were made with no explicit go from the owner. The ow
 **Where it shows:** src/t2s/fullfit.py, src/t2s/land_n41.py, specs/N4.1-lora-vs-qlora/spec.md. docs/prereg.md is unchanged: its Amendment 2 intro already names the step as the builder's reading (D-19), and this record settles it, so the notebook's pinned sha256 (4a0f6a76…) stays.
 **Reopen if:** the probe's step cannot run on the T4 for a reason other than memory.
 
+## D-21: The test gate runs the suite in 4 pytest-xdist workers (N5.1, minor M2)
+
+**Date:** 2026-12-11 · **Decided by:** builder (N5.1), engineering call on the N4.1 verifier's minor M2, flagged for the pre-run review and the engineering manager
+
+**Context:** the N4.1 verifier measured the suite at 229-248 s against the 4-minute limit in every node's criteria; the N5.1 baseline was 243.9 s (1,686 tests). N5.1 adds a few hundred tests, which would push it over. The slowest tests wait on real processes by design (the hung-torchrun kills wait out their budgets and grace, L-19; the notebook end-to-end runs; the CPU DDP pipeline), so they cannot be made faster without testing less, and marking them slow and leaving them out of the gate would drop coverage from every converge.
+**Decision:**
+- The `tests` gate (harness/gates.tsv), CI and `make test` run `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts= -p xdist.plugin -n 4`. pytest-xdist 3.8 is in the dev group. Every test still runs, in 4 worker processes.
+- L-8's control holds: plugin autoload stays off and xdist is named with `-p`, the same way inference-bench names pytest-asyncio; tests/test_w01_harness.py builds the pinned command from pyproject.toml (`PLUGINS`), so gates.tsv, CI and the harness test move together, and an unnamed plugin is still refused. `proofs-run` appends `-rs -o addopts= --junitxml=...` to the same command; xdist writes one JUnit report with every case, so the proofs are still checked by name.
+- Measured: the same 1,686 tests pass in 75.4 s with `-n 4` (4:04 before), on this 16-core laptop.
+**Strongest argument against:** tests that share state (a file in the repo, a port, a process name, wall-clock limits under load) can pass alone and fail or flake in parallel, and the gate command is a harness control.
+**Why it loses:** the suite passed in full under `-n 4` on every run logged in the N5.1 RUN-STATE; the tests that touch processes use unique markers (uuid) and temp folders, and the mutation harnesses (mutate_n31, mutate_n41, mutate_n51) keep their own serial pytest commands and lock. A flaky test is a test bug, fixed when it shows, not a reason to keep a gate that cannot fit its limit.
+**Reopen if:** a test fails only under xdist, or CI's runner has fewer than 4 CPUs and the suite time there passes the limit.
+
 ## Owner-written decisions
 
 The owner writes these entries in the owner's own words, once the evidence exists. Build sessions leave them alone and never draft them.

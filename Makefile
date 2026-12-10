@@ -1,6 +1,6 @@
 # CPU targets for N1.1; N2.1's, N3.1's and N4.1's GPU targets run on Kaggle through notebooks/kaggle/ (n21_lora_1gpu,
 # n31_lora_2gpu, n41_lora_vs_qlora).
-TEST = PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts=
+TEST = PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts= -p xdist.plugin -n 4
 .PHONY: prep smoke test lint train-1gpu eval-1gpu score-1gpu land dist-check-2gpu train-2gpu scaling-2gpu land-n31 \
 	quant-check-n41 train-lora-n41 train-qlora-n41 eval-n41 method-report-n41 full-fit-n41 land-n41
 prep:  ## download gretelai/synthetic_text_to_sql, filter, split, hash -> data/processed (network)
