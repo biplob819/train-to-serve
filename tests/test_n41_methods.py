@@ -51,6 +51,7 @@ def test_the_labels_and_method_keys():
     assert (m.LORA, m.QLORA, m.BASE) == ("run-lora", "run-qlora", "base")
     assert m.RUN_LABELS == ("run-lora", "run-qlora") and m.EVAL_LABELS == ("base", "run-lora", "run-qlora")
     assert m.METHOD_KEYS == ("method", "quant", "prereg_amendment", "train.time_budget_s")
+    assert m.FINAL_WINDOW == 50, "N2.1's final-loss window"
 
 
 def test_the_figures_follow_from_the_run_files(res, cfgs):
@@ -183,6 +184,7 @@ def test_step_tokens_that_differ_are_not_the_same_work(res, cfgs):
     ("config_hash", "0" * 64, "run-qlora: config_hash"),
     ("world_size", 2, "run-qlora: world_size"),
     ("method", "lora", "run-qlora: the summary's method"),
+    ("quant", None, "run-qlora: the summary's quant"),
 ])
 def test_a_summary_that_is_not_its_config_s_run_is_refused(res, cfgs, key, value, needle):
     _edit(res / "runs" / "run-qlora" / "train_summary.json", lambda s: s.__setitem__(key, value))
@@ -192,6 +194,12 @@ def test_a_summary_that_is_not_its_config_s_run_is_refused(res, cfgs, key, value
 def test_a_measured_qlora_run_on_an_unquantized_base_is_refused(res, cfgs):
     _edit(res / "runs" / "run-qlora" / "train_summary.json", lambda s: s.update(quantized=False, linear4bit_modules=0))
     assert any(p.startswith("run-qlora: ") and "4-bit" in p for p in _problems(res, cfgs))
+
+
+@pytest.mark.parametrize("key", ["peak_mem_alloc_mb", "peak_mem_reserved_mb", "memory_probe_peak_mb"])
+def test_a_measured_run_without_its_memory_figures_is_refused(res, cfgs, key):
+    _edit(res / "runs" / "run-lora" / "train_summary.json", lambda s: s["ranks"][0].__setitem__(key, None))
+    assert any(p.startswith(f"run-lora: {key} is None") for p in _problems(res, cfgs))
 
 
 def test_a_measured_lora_run_on_a_quantized_base_is_refused(res, cfgs):
@@ -219,6 +227,31 @@ def test_eval_rows_and_exclusions_must_match_across_passes(res, cfgs):
     rows[0]["id"] = 99
     h.write_rows(f, rows)
     assert any(p.startswith("run-qlora: prediction rows differ") for p in _problems(res, cfgs))
+
+
+def test_exclusions_must_match_base_s(res, cfgs):
+    f = res / "eval" / "run-qlora" / "predictions.jsonl"
+    rows = h.rows(f)
+    rows[0].update(excluded="gold_error", correct=None, valid=None, pred_error=None)
+    h.write_rows(f, rows)
+    assert any(p.startswith("run-qlora: exclusions differ from base's") for p in _problems(res, cfgs))
+
+
+def test_a_scored_row_without_its_pred_error_is_refused(res, cfgs):
+    f = res / "eval" / "run-lora" / "predictions.jsonl"
+    rows = h.rows(f)
+    rows[1]["pred_error"] = None
+    h.write_rows(f, rows)
+    assert any(p.startswith("run-lora: row 1001 pred_error") for p in _problems(res, cfgs))
+
+
+@pytest.mark.parametrize("promote_q", [True, False])
+def test_the_promotion_criterion_reads_the_qlora_adapter_s_decision(promote_q):
+    vs = {"memory_ratio": 0.9, "speed_ratio": 0.8, "exec_acc_diff": 0.0, "exec_acc_diff_ci": [-1.0, 1.0]}
+    vs_base = {"run-lora": {"promote": not promote_q}, "run-qlora": {"promote": promote_q}}
+    crit = {**NO, "quality": {"point_margin": None, "ci_margin": None, "promotion": True}}
+    v = m._verdicts(crit, True, vs, vs_base)["quality"]
+    assert v["pass"] is promote_q and v["checks"] == {"promotion_vs_base": promote_q}
 
 
 def test_scores_that_do_not_follow_from_the_predictions_are_refused(res, cfgs):

@@ -116,6 +116,8 @@ def test_the_recipe_slot_is_not_checked_against_the_lora_config(tmp_path):
     ("Speed criterion", "fast enough"), ("Quality criterion", "about the same"),
     ("Quality criterion", "QLoRA passes the promotion rule against base; also nice"),
     ("Quality criterion", "QLoRA passes the promotion rule against base; QLoRA passes the promotion rule against base"),
+    ("Quality criterion", "QLoRA minus LoRA execution accuracy: point estimate at least 1 points"),
+    ("Target loss", "low"),
 ])
 def test_a_criterion_the_report_cannot_apply_is_refused(tmp_path, label, value):
     root = _root(tmp_path, h.amendment({**h.FILLED, label: value}))

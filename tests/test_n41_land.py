@@ -176,7 +176,20 @@ def test_bad_names_are_refused(tmp_path, built, name, needle):
     assert not out.landed and any(needle in p for p in out.problems), out.problems
 
 
-@pytest.mark.parametrize("rel", land_n41.REQUIRED_FILES)
+# Its own list (L-18): dropping a file from land_n41.REQUIRED_FILES cannot drop its test too.
+REQUIRED = ["session.json", "pip-freeze.txt", "pip-freeze-vllm.txt", "smoke.json", "quant_check.json", "gold.json",
+            "methods.json", "registry.sqlite", "eval/gpu_samples.jsonl",
+            *(f"runs/{lab}/{f}" for lab in ("run-lora", "run-qlora")
+              for f in ("train_summary.json", "train_metrics.jsonl", "gpu_samples.jsonl", "step_tokens.jsonl")),
+            *(f"eval/{lab}/{f}" for lab in ("base", "run-lora", "run-qlora")
+              for f in ("generations.jsonl", "meta.json", "predictions.jsonl", "scores.json"))]
+
+
+def test_the_required_list_is_the_tool_s():
+    assert sorted(land_n41.REQUIRED_FILES) == sorted(REQUIRED)
+
+
+@pytest.mark.parametrize("rel", REQUIRED)
 def test_each_required_file_is_required_in_a_full_run(tmp_path, built, rel):
     root, expect = built
     out, _ = _land(tmp_path, root, expect, drop={rel})
@@ -303,6 +316,17 @@ def test_a_partial_zip_with_a_later_step_s_file_is_refused_by_name(tmp_path, bui
     _edit(root / "session.json", lambda s: s.update(failed_step=failed, error="x", error_tail=["x"]))
     out, _ = _land(tmp_path, root, expect)
     assert not out.landed and any(p.startswith(later) for p in out.problems), (failed, later, out.problems)
+
+
+@pytest.mark.parametrize("rel, step", [("quant_check.json", "setup"), ("smoke.json", "vllm-smoke")])
+def test_a_partial_run_past_a_check_must_carry_its_report(tmp_path, built, rel, step):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s.update(failed_step="train-lora", error="x", error_tail=["x"]))
+    later = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+             if p.relative_to(root).as_posix().startswith(("runs/", "eval/"))} | {"methods.json", "gold.json"}
+    out, _ = _land(tmp_path, root, expect, drop=later | {rel})
+    assert not out.landed and any(p.startswith(f"missing {rel}: the run passed {step}") for p in out.problems), \
+        out.problems
 
 
 def test_the_steps_a_partial_run_may_have_failed_at_are_the_notebook_s():
