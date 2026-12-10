@@ -338,7 +338,8 @@ NOT_PLAN = {"missing run": "of 2 repeats (missing runs)", "twice": "listed twice
             "simulated": "run.json simulated is", "row simulated": "serve_runs simulated is",
             "workload": "differs from the first run's", "max_tokens": "max_tokens 9", "models": "models ['x']",
             "adapters": "adapters {'run-a'", "adapter sha": "is not a sha256", "adapter sha differs": "another run had",
-            "req ids": "request ids are not", "requests": "requests, the plan sends 6"}
+            "req ids": "request ids are not", "requests": "requests, the plan sends 6",
+            "config hash": "config_hash is not ibench's"}
 
 
 @pytest.mark.parametrize("what", list(NOT_PLAN))
@@ -378,6 +379,8 @@ def test_a_bench_that_is_not_the_plan_is_not_comparable(benched, tmp_path, what)
         r["adapters"] = {**r["adapters"], "run-a": "9" * 64}
     elif what == "workload":
         run["workload_id"] = "other"
+    elif what == "config hash":
+        run["config_hash"] = "0" * 64
     elif what == "req ids":
         rows = read_jsonl(req)
         rows[0]["req_id"], rows[1]["req_id"] = 1, 0
@@ -524,3 +527,41 @@ def test_a_bench_with_too_few_prompts_is_refused(tmp_path):
         serve.bench_setup(small_cfg(), _train_cfg(), "base", prompts(7), tmp_path, adapter_dirs={}, adapter_sha={},
                           engine="mock", workload_id="w")
     assert not (tmp_path / "raw").exists()
+
+
+# ---------- pre-run review minor 1: config_hash is ibench's, from run.json alone ----------
+
+
+def _hash(run: dict) -> str:
+    from ibench.cli import hashed_config
+    from ibench.results import config_hash
+
+    return config_hash(hashed_config(run))
+
+
+def test_config_hash_is_ibenchs_from_run_json_per_setup_and_level_and_shared_by_repeats(benched):
+    results, _cfg = benched
+    by = {}
+    for r in read_jsonl(results / "serve_runs.jsonl"):
+        run = json.loads((results / "raw" / r["run_id"] / "run.json").read_text())
+        assert run["config_hash"] == _hash(run), "ibench's convention: config_hash(hashed_config(run.json))"
+        by.setdefault((r["setup"], r["concurrency"]), set()).add(run["config_hash"])
+    assert all(len(v) == 1 for v in by.values()), "the repeats of one setup and level share one hash (ibench)"
+    hashes = [next(iter(v)) for v in by.values()]
+    assert len(set(hashes)) == len(hashes), "every setup and level has its own hash"
+
+
+def test_the_same_setup_on_another_port_has_the_same_hash(tmp_path):
+    from ibench.mock_server import MockConfig
+
+    cfg = small_cfg()
+    out = []
+    for name in ("one", "two"):
+        serve.bench_setup(cfg, _train_cfg(), "base", prompts(), tmp_path / name, adapter_dirs={}, adapter_sha={},
+                          engine="mock", mock=MockConfig(ttft_ms=1, itl_ms=1), workload_id="w")
+        run = json.loads((tmp_path / name / "raw" / serve.run_id("base", 1, 0) / "run.json").read_text())
+        out.append(run)
+    ports = [json.loads(r["engine_extra_args"]) for r in out]
+    assert out[0]["config_hash"] == out[1]["config_hash"] and ports[0] == ports[1]
+    c3 = json.loads((tmp_path / "one" / "raw" / serve.run_id("base", 3, 0) / "run.json").read_text())
+    assert c3["config_hash"] != out[0]["config_hash"], "concurrency is in the hash"
