@@ -429,13 +429,15 @@ def full_fit_lines(fit: dict, model: str) -> str:
     ran out of memory."""
     stage = fit.get("oom_stage")
 
-    def answer(ok, peak, reached: bool) -> str:
+    def answer(ok, peak, reached: bool, peak_name: str = "peak") -> str:
         if ok is True:
-            return f"yes (peak {_fmt(peak, '.0f')} MiB)"
+            return f"yes ({peak_name} {_fmt(peak, '.0f')} MiB)"
         return f"no (out of memory at {stage})" if reached else "no (not reached)"
 
     fb = answer(fit.get("fwd_bwd_fits"), fit.get("peak_mem_alloc_mb_fwd_bwd"), True)
-    st = answer(fit.get("step_fits"), fit.get("peak_mem_alloc_mb_step"), fit.get("fwd_bwd_fits") is True)
+    # L-22: the counter is reset once, before the load, so the step's figure is the peak through the step.
+    st = answer(fit.get("step_fits"), fit.get("peak_mem_alloc_mb_step"), fit.get("fwd_bwd_fits") is True,
+                "peak through the step")
     return (f"full fine-tune probe ({model}, fused AdamW, not judged): forward+backward fits: {fb}; "
             f"first optimizer step fits: {st}")
 

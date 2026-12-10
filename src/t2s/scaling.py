@@ -157,7 +157,10 @@ def pair_problems(r1: dict, r2: dict, first: str, second: str) -> list[str]:
     if s1.get("data_hash") != s2.get("data_hash"):
         problems.append("data_hash differs between the runs")
     a, b = r1["step_tokens"] or [], r2["step_tokens"] or []
-    for x, y in zip(a, b, strict=False):
+    if len(a) != len(b):  # N4.1 verifier minor M-e: never compare only the steps both lists have
+        problems.append(f"step_tokens: {len(a)} steps {first}, {len(b)} {second}: not the same micro-batches")
+        return problems
+    for x, y in zip(a, b, strict=True):
         if (x["tokens"], x["padded_tokens"]) != (y["tokens"], y["padded_tokens"]):
             problems.append(f"step {x['step']}: {x['tokens']} non-pad / {x['padded_tokens']} padded tokens {first}, "
                             f"{y['tokens']} / {y['padded_tokens']} {second}: not the same micro-batches")
