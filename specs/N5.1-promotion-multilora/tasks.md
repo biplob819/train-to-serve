@@ -1,0 +1,10 @@
+# N5.1 tasks
+
+1. Spec, criteria, tasks, RUN-STATE; the prereg amendment draft (docs/prereg-n51-draft.md, every threshold and choice slot OWNER TO SET); `node_start.py N5.1 --mark-building` says GO.
+2. Pin ibench to a git tag in pyproject.toml (newest that works, with the reason); the suite-time minor M2 (a safe speed-up, no coverage dropped).
+3. Failing tests first (CPU, no network): the gate (integrity refusals, decisions, default rule, the bad adapter never default, committed N2.1/N4.1 passes promoted, bad candidates blocked), `corrupt-adapter`, the N5.1 prereg guard (each slot one at a time, config agreement, slot forms), the mixed-adapter pool against ibench's mock, serve-bench and serve-report (overheads, invalid levels, tamper cases, ibench schema validation), `adapters-fetch` (found in a zip or extracted, sha256 refusals, unsafe zips), `t2s land --node N5.1`, the notebook (shared helpers identical to N3.1's, clone outside the saved folder, os.cpu_count, one GPU, steps and budgets, ibench tag equals the pin), the CPU pipeline end to end, the skip-until-results contract test; the minors M-b and M-e. Commit them failing, with the tests-first log in RUN-STATE.
+4. Build: src/t2s/gate.py, serve.py, adapters.py, land_n51.py, guards.py (Amendment 3), cli.py; configs/serve/multilora.yaml; Makefile targets; the minors.
+5. Kaggle notebook notebooks/kaggle/n51_promote_serve.ipynb (TAG and PREREG_SHA256 left unset until the owner's answers and the pre-run review).
+6. harness/mutate_n51.py: single-key breaks of the new guards and refusals in a scratch copy; counts in RUN-STATE with the log.
+7. Decision D-21 (the builder's design) and D-22 (M2's parallel test run), changelog `[N5.1]`, docs/kaggle.md, TS-05 proof cell (row stays `building`).
+8. Full suite, ruff, `node_converge.py N5.1`; commits per step. Not in this session: the owner's answers, the filled amendment, the tag, the pre-run review (L-9), the orchestrator's kernel_sources step, the push, the Kaggle run, landing, the verifier.
