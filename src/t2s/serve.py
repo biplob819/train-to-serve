@@ -270,6 +270,15 @@ def _sha_text(items) -> str:
     return hashlib.sha256(json.dumps(list(items)).encode()).hexdigest()
 
 
+def run_config_hash(run: dict) -> str:
+    """config_hash as `ibench bench` computes it: ibench.results.config_hash over ibench.cli.hashed_config(run.json),
+    so ibench's tools that group runs by it (spread, land) see one configuration per setup and level."""
+    from ibench.cli import hashed_config
+    from ibench.results import config_hash
+
+    return config_hash(hashed_config(run))
+
+
 def bench_setup(cfg: dict, train_cfg: dict, setup: str, prompts: list[str], results: Path, *, adapter_dirs: dict,
                 adapter_sha: dict, engine: str = "vllm", mock=None, deadline_s: float | None = None,
                 provider: str = "local", workload_id: str, git_sha: str | None = None,
@@ -303,8 +312,6 @@ def bench_setup(cfg: dict, train_cfg: dict, setup: str, prompts: list[str], resu
     simulated = engine == "mock" or cfg["simulated"] is not False
     info = detect_gpu(use=1) if engine != "mock" else None
     reader = default_reader(list(info.indices)) if info else None
-    hashed = {"setup": setup, "spec": spec.__dict__, "max_tokens": max_tokens, "workload_id": workload_id,
-              "models": models}
     logs = Path(log_dir) if log_dir else results.parent / f"{results.name}-engine-logs"
     server = EngineServer(spec, logs / f"{setup}.log", mock_config=mock,
                           health_timeout_s=float(s["engine"]["health_timeout_s"]))
@@ -330,7 +337,7 @@ def bench_setup(cfg: dict, train_cfg: dict, setup: str, prompts: list[str], resu
                     "model": model, "precision": spec.precision, "tp_size": spec.tp_size,
                     "prefix_cache": spec.prefix_cache, "spec_decode": "off", "workload_id": workload_id,
                     "cell": setup, "mode": "closed", "concurrency": c, "arrival_rate_rps": None, "repeat": k,
-                    "seed": int(train_cfg["eval"].get("seed", 0)), "config_hash": ibr.config_hash(hashed),
+                    "seed": int(train_cfg["eval"].get("seed", 0)), "config_hash": None,
                     "simulated": simulated, "model_revision": spec.revision, "max_model_len": spec.max_model_len,
                     "gpu_memory_utilization": spec.gpu_memory_utilization,
                     "generation_config": spec.recorded_generation_config(),
@@ -345,6 +352,9 @@ def bench_setup(cfg: dict, train_cfg: dict, setup: str, prompts: list[str], resu
                     "gpu_sampler_error": (sampler.last_error or None) if sampler else None,
                     "gpu_sampler_failures": sampler.failures if sampler else None, "speculative_config": None,
                 }
+                # ibench's convention (ibench.cli.hashed_config): the hash covers the run.json fields that shape the
+                # result (cell, concurrency, engine args, workload, ...), never the repeat, the port or the session.
+                run["config_hash"] = run_config_hash(run)
                 ibr.check_raw_row({"schema_version": ibr.SCHEMA_VERSION, **run}, ibr.RUN_FIELDS, f"{rid}/run.json",
                                   ibr.RUN_OPTIONAL)
                 ibr.write_raw(results, run, res.records, [{"run_id": rid, **x} for x in samples])
@@ -475,6 +485,11 @@ def report(results: Path, cfg: dict, criteria: dict | None, train_cfg: dict | No
                     problems.append(f"{rid}: adapter {a} has sha256 {sha}, another run had {labels_sha[a]}")
         if [q.get("req_id") for q in reqs] != list(range(len(reqs))):
             problems.append(f"{rid}: request ids are not 0..{len(reqs) - 1}")
+        try:
+            if run.get("config_hash") != run_config_hash(run):
+                problems.append(f"{rid}: run.json config_hash is not ibench's hash of its fields")
+        except KeyError as exc:
+            problems.append(f"{rid}: run.json lacks {exc} (config_hash cannot be checked)")
         if not run.get("stop_reason") and len(reqs) != n:
             problems.append(f"{rid}: {len(reqs)} requests, the plan sends {n}")
         if row.get("routes") != [models[q.get("req_id", -1) % len(models)] for q in reqs]:

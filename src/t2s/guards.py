@@ -15,7 +15,7 @@
 - N5.1: a measured promotion-gate or serving step (configs/serve/multilora.yaml with `simulated: false`, or
   `generate --prereg n51`) needs "## Amendment 3: N5.1 promotion gate and multi-LoRA serving" with every slot in
   N51_SLOTS filled, every slot in a form t2s.serve.parse_amendment applies, and the slots that set the plan agreeing
-  with the serving config. Until the owner answers, the amendment is docs/prereg-n51-draft.md, outside docs/prereg.md.
+  with the serving config. The owner's answers are committed as Amendment 3 (D-23).
 """
 
 from __future__ import annotations
@@ -211,7 +211,7 @@ def n51_prereg_problems(serve_cfg: dict, root: Path | None = None) -> list[str]:
     section = amendment_slots(text, N51_AMENDMENT)
     if section is None:
         return [*problems, (f"docs/prereg.md has no '## {N51_AMENDMENT}' section: the owner's N5.1 slots are not "
-                            "committed (the draft is docs/prereg-n51-draft.md)")]
+                            "committed (the owner's answers to spec.md's OD-1 to OD-13)")]
     problems += slot_problems(section, N51_SLOTS, "N5.1")
     if problems:
         return problems

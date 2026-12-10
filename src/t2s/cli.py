@@ -440,7 +440,7 @@ def cmd_serve_bench(a: argparse.Namespace) -> int:
     try:
         ids, stop = serve.bench_setup(cfg, tc, a.setup, prompts, Path(a.results), adapter_dirs=dirs, adapter_sha=sha,
                                       engine=a.engine, mock=mock, deadline_s=a.deadline_s, provider=provider,
-                                      workload_id=f"t2s-held-out@{prepared.data_hash[:12]}",
+                                      workload_id=f"t2s-held-out@{prepared.data_hash[:12]}:{s['workload']['max_tokens']}tok",
                                       log_dir=Path(a.logs) if a.logs else None)
     except serve.BenchError as exc:
         print(f"refused: {exc}")

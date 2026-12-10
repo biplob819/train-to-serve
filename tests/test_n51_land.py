@@ -108,9 +108,11 @@ def _bench(res: Path, expect, cfg: dict) -> None:
     rows = h.read_jsonl(res / "serve_runs.jsonl")
     for r in rows:  # rewritten as the measured vLLM run on a T4 would record it
         r["simulated"] = False
-        _edit(res / "raw" / r["run_id"] / "run.json", lambda run: run.update(
-            engine="vllm", engine_version="0.34.0", simulated=False, gpu_name="Tesla T4", gpu_count=1,
-            driver="580.178.04", cuda="13.0", provider="kaggle", git_sha=expect.tag_commit))
+        def measured(run):
+            run.update(engine="vllm", engine_version="0.34.0", simulated=False, gpu_name="Tesla T4", gpu_count=1,
+                       driver="580.178.04", cuda="13.0", provider="kaggle", git_sha=expect.tag_commit)
+            run["config_hash"] = serve.run_config_hash(run)  # a measured run hashes its own fields (ibench)
+        _edit(res / "raw" / r["run_id"] / "run.json", measured)
     h.write_jsonl(res / "serve_runs.jsonl", rows)
 
 

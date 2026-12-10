@@ -184,7 +184,10 @@ def _serve() -> list[Break]:
             ("cp-requests", '    if (parsed["requests"], parsed["warmup"], parsed["repeats"]) != (s["requests"], s["warmup"], s["repeats"]):',
              "    if False:"),
             ("cp-applies", '    if ap is not None and (not ap or any(c not in s["levels"] for c in ap)):', "    if False:"),
-            ("threshold-scale", 'round(float(th.group(1)) / 100, 9)', 'round(float(th.group(1)), 9)')):
+            ("threshold-scale", 'round(float(th.group(1)) / 100, 9)', 'round(float(th.group(1)), 9)'),
+            ("hash-check", '            if run.get("config_hash") != run_config_hash(run):', "            if False:"),
+            ("hash-set", '                run["config_hash"] = run_config_hash(run)',
+             '                run["config_hash"] = run_config_hash({**run, "concurrency": 1})')):
         add(_b(f"S-{key}", S, old, new, S_T))
     return out
 
