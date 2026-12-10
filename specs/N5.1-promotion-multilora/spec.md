@@ -5,6 +5,8 @@ M5 of the Tech Spec, graph row N5.1: "Promotion rule blocks a bad adapter; multi
 
 docs/prereg.md already holds two of the owner's lines this node applies: the promotion rule (gain at least 5 points, 95% paired bootstrap CI excluding zero, valid-SQL drop at most 2 points) and "Multi-LoRA serving adds no more than 20% to p50 latency against the base model alone." Neither says which adapters, which bad adapter, which latency (end to end, first token, per token), at what concurrency, over how many requests and repeats, or what happens when one adapter passes and another passes by more. Those are the owner's open decisions below (OD-1 to OD-12). Every slot of the amendment that carries a threshold or a choice is `OWNER TO SET` in docs/prereg-n51-draft.md until the owner answers.
 
+**Answered 2026-12-10 (D-23):** every recommended option (OD-1 to OD-10 and OD-12 a, OD-5 falling back to b), OD-11 20% at every level, OD-13 this week after review. The answers fill docs/prereg.md's Amendment 3; the draft is removed.
+
 The hardware is Kaggle's GPU T4 x2 (one T4 used), as in N2.1 and N4.1. This session builds and tests everything up to a reviewed plan for one Kaggle run, on the CPU only. Nothing here runs on Kaggle or a GPU, pushes, tags or uploads.
 
 ## What N2.1 to N4.1 measured (the facts this builds on)

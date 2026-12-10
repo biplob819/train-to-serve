@@ -293,7 +293,8 @@ def _notebook_and_minors() -> list[Break]:
     add = out.append
     nb = "notebooks/kaggle/n51_promote_serve.ipynb"
     for key, old, new in (
-            ("prereg-unset", "PREREG_SHA256 = None", 'PREREG_SHA256 = "0"'),
+            ("prereg-pin", 'PREREG_SHA256 = \\"915d990341a175a14c85e5eef82d84c3e1b83662efc8a5003d36172df021fb5b\\"',
+             'PREREG_SHA256 = \\"4a0f6a768176c42dcf8b439b00353ce23e99222ec7de8d2d06d8d433ccf20246\\"'),
             ("ibench-tag", "inference-bench@v0.4.1\\\"\\n", "inference-bench@v0.4.0\\\"\\n"),
             ("deadline", "--deadline-s 2220\\\")\"\n   ]\n  },\n  {\n   \"cell_type\": \"code\",\n   \"execution_count\": null,\n   \"metadata\": {},\n   \"outputs\": [],\n   \"source\": [\n    \"# One vLLM server for the single",
              "--deadline-s 2400\\\")\"\n   ]\n  },\n  {\n   \"cell_type\": \"code\",\n   \"execution_count\": null,\n   \"metadata\": {},\n   \"outputs\": [],\n   \"source\": [\n    \"# One vLLM server for the single"),

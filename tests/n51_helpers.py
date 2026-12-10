@@ -1,33 +1,40 @@
-"""Shared helpers for the N5.1 tests: a filled Amendment 3 (built from the draft's recommended values, in tests
-only: the committed prereg never holds it until the owner answers), a repo root that holds it, and eval passes."""
+"""Shared helpers for the N5.1 tests: Amendment 3 as the owner filled it (D-23) or with one slot changed, a prereg
+with it cut off (the N3.1/N4.1-era file plus whatever a case adds), a repo root that holds it, and eval passes."""
 
 from __future__ import annotations
 
 import json
-import re
 import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DRAFT = ROOT / "docs" / "prereg-n51-draft.md"
+PREREG = ROOT / "docs" / "prereg.md"
 SERVE_CONFIG = ROOT / "configs" / "serve" / "multilora.yaml"
 HEADING = "## Amendment 3: N5.1 promotion gate and multi-LoRA serving"
-_REC = re.compile(r"OWNER TO SET \((?:[^:]*?)recommended(?:, OD-\d+ [a-z])?: (?P<value>.*)\)$")
 
 
-def recommended_slots() -> dict[str, str]:
-    """{label: the builder's recommended value} from the draft (what a filled amendment would say)."""
-    out = {}
-    for m in re.finditer(r"^- \*\*(?P<label>[^*]+)\*\*: (?P<rest>.*)$", DRAFT.read_text(), re.MULTILINE):
-        rec = _REC.search(m["rest"])
-        assert rec, f"draft slot {m['label']!r} has no recommended value"
-        out[m["label"]] = rec["value"]
-    return out
+def committed_slots() -> dict[str, str]:
+    """{label: value} of the committed Amendment 3 (the owner's answers, D-23)."""
+    from t2s import guards
+
+    slots = guards.amendment_slots(PREREG.read_text(), guards.N51_AMENDMENT)
+    assert slots is not None, "docs/prereg.md has no Amendment 3"
+    return dict(slots)
+
+
+recommended_slots = committed_slots  # the owner accepted every recommended option (D-23)
+
+
+def prereg_without_n51() -> str:
+    """The committed prereg with Amendment 3 cut off (Amendment 3 is its last section)."""
+    text = PREREG.read_text()
+    i = text.index(HEADING)
+    return text[:i].rstrip("\n") + "\n"
 
 
 def amendment(overrides: dict[str, str | None] | None = None) -> str:
-    """The Amendment 3 section with the recommended values; an override of None drops the slot."""
-    slots = recommended_slots()
+    """The Amendment 3 section with the owner's values; an override of None drops the slot."""
+    slots = committed_slots()
     for k, v in (overrides or {}).items():
         if v is None:
             slots.pop(k, None)
@@ -40,7 +47,7 @@ def amendment(overrides: dict[str, str | None] | None = None) -> str:
 
 
 def prereg_with_n51(overrides: dict[str, str | None] | None = None) -> str:
-    return (ROOT / "docs" / "prereg.md").read_text().rstrip("\n") + "\n\n" + amendment(overrides)
+    return prereg_without_n51().rstrip("\n") + "\n\n" + amendment(overrides)
 
 
 def make_root(tmp: Path, prereg: str | None = None, serve_config: str | None = None) -> Path:

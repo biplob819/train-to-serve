@@ -49,3 +49,26 @@ The owner's answers to N4.1's open decisions (OD-1 to OD-10, specs/N4.1-lora-vs-
 - **Kaggle hours**: one free Kaggle session on GPU T4 x2 (one GPU used), before the 2026-12-12 reset if the build and the pre-run review are done in time and `kaggle quota` covers the cap, otherwise first thing the next week: about 2.6-3.2 h expected, capped at 8.58 h by the step budgets
 
 Amendment committed on: 2026-12-10, before any measured N4.1 run · the git SHA of this commit is the N4.1 prereg reference.
+
+## Amendment 3: N5.1 promotion gate and multi-LoRA serving
+
+The owner's answers to N5.1's open decisions (OD-1 to OD-13, specs/N5.1-promotion-multilora/spec.md), given in the question widget of the orchestrating session on 2026-12-10 at about 21:00Z, before any measured N5.1 run (D-23). The owner's words: "Accept all (Recommended)" for OD-1 to OD-10 and OD-12; "20%, at every level (Recommended)" for OD-11; "This week, after review (Recommended)" for OD-13. Each slot below is the recommended option those answers accept, as the orchestrator read them (the expansion is the orchestrator's reading, not the owner's words). The promotion rule and the 20% serving line above are unchanged. Every measured N5.1 step refuses unless every slot is filled, in a form t2s.serve.parse_amendment applies, and agreeing with configs/serve/multilora.yaml.
+
+- **Candidates**: run-a (N2.1 run-a), run-2gpu (N3.1 run-2gpu), run-qlora (N4.1 run-qlora)
+- **Bad adapter**: noise from run-a
+- **Bad adapter kept**: recipe only, no weights zipped
+- **Promotion rule**: the prereg's rule, each candidate and the bad adapter against the base pass of the same session and engine
+- **Default rule**: highest execution accuracy among promoted
+- **Adapters on Kaggle**: the N2.1, N3.1 and N4.1 kernels' saved outputs attached as inputs, each adapter checked by sha256 against its committed train summary; a private Kaggle dataset of the same zips if the outputs cannot be mounted (OD-5 b)
+- **Setups**: base, single, multi, base-again
+- **Served adapters**: single: run-a; multi: run-a, run-2gpu, run-qlora
+- **Workload**: held-out prompts in committed order, 64 output tokens, greedy, ignore_eos
+- **Concurrency levels**: 1, 4, 16
+- **Requests and repeats**: 64 measured requests and 8 warm-up per level, 3 repeats
+- **Latency metric**: e2e, p50 pooled over the repeats
+- **Overhead threshold**: at most 20%
+- **Threshold applies to**: every level
+- **Failed requests**: a level with any failed request is invalid
+- **Kaggle hours**: one free Kaggle session on GPU T4 x2, one GPU used, this week after the pre-run review is READY and `kaggle quota` covers the cap: about 1.1-1.7 h expected, capped at 5.92 h by the step budgets
+
+Amendment committed on: 2026-12-11, before any measured N5.1 run · the git SHA of this commit is the N5.1 prereg reference.

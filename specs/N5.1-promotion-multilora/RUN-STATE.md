@@ -1,6 +1,33 @@
 # N5.1 run state
 
-**Now:** the CPU build is done and every gate passes (counts below); nothing has run on Kaggle or a GPU, nothing is pushed or tagged. TS-05 stays `building` with its three proofs cited. Next, in order: the owner answers OD-1 to OD-13 (spec.md; the draft amendment is docs/prereg-n51-draft.md, every choice and threshold `OWNER TO SET`); the answers go into docs/prereg.md as Amendment 3 (and into configs/serve/multilora.yaml where an answer differs from the recommendation); `PREREG_SHA256` is set in the notebook; a fresh pre-run review (L-9); the tag `t2s-n51-v1`; the orchestrator pushes the kernel with the three earlier kernels in `kernel_sources` (docs/kaggle.md, N5.1); the run; `t2s land --node N5.1`; a fresh verifier.
+**Now:** the owner answered OD-1 to OD-13 on 2026-12-10 at about 21:00Z (D-23, word for word); docs/prereg.md holds "Amendment 3: N5.1 promotion gate and multi-LoRA serving" filled from the answers, the draft is removed, and the notebook pins the committed prereg (sha256 915d990341a175a14c85e5eef82d84c3e1b83662efc8a5003d36172df021fb5b). Next: a fresh pre-run review (L-9) of this commit; if READY, the tag **`t2s-n51-v1`** (not created here); the orchestrator pushes the kernel with the metadata below; the run; `t2s land --node N5.1`; a fresh verifier. Nothing has run on Kaggle or a GPU; nothing is pushed or tagged. TS-05 stays `building`.
+
+## Kernel metadata for the push (orchestrator)
+Push from `git show t2s-n51-v1:notebooks/kaggle/n51_promote_serve.ipynb` (compared byte for byte with the working copy, as for N4.1), with this kernel-metadata.json beside it:
+
+```json
+{
+  "id": "biplob819/train-to-serve-n51-promote-serve",
+  "title": "train-to-serve-n51-promote-serve",
+  "code_file": "n51_promote_serve.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "biplob819/train-to-serve-n21-lora-1gpu",
+    "biplob819/train-to-serve-n31-lora-2gpu",
+    "biplob819/train-to-serve-n41-lora-vs-qlora"
+  ],
+  "model_sources": []
+}
+```
+
+Accelerator: GPU T4 x2 (one used). Optional secret `HF_TOKEN`, as before. If Kaggle cannot mount the three outputs, the fallback (OD-5 b, D-23) is a private dataset of n21_adapters.zip, n31_adapters.zip and n41_adapters.zip made by the orchestrator, listed in `dataset_sources`; the notebook needs no change. Check `kaggle quota` covers the 5.92 h cap first.
 
 ## Plan for the one Kaggle run (recommended options; spec.md, "Run plan")
 - One free Kaggle session, GPU T4 x2 with one T4 used: **about 1.1-1.7 h expected** (66-101 min), **5.92 h worst case** (the sum of the step budgets, 355 min), about 2.3 h in a realistic bad case (LoRA setups twice as slow as base and the noise adapter's pass at the 256-token cap).
@@ -17,3 +44,5 @@
 - 2026-12-11: M2 measured again with N5.1's tests (2,037 tests): `-n 4` 158.8 s (each worker re-ran the module fixtures), `-n 4 --dist loadfile` 131.1 s and 129.3 s; the gate command moved to `--dist loadfile` (D-21 amended in the same commit).
 - 2026-12-11: mutation pass. `harness/mutate_n51.py` (236 single-key breaks on the list run): the first full pass caught 211 and 25 survived, 0 errors, 0 timeouts (`ts-n51/mut51-full.log`). None was a missing guard; each was a check no test reached on its own, or a test that asserted only that some problem existed (L-18): GA-distinct, GA-check-files, GA-rule-key, GA-tie-order, S-simulated-bool, S-candidates, S-scale, S-already, S-prompts, S-r-twice, S-r-plan, S-r-run-id, S-r-run-json, S-r-sim-row, S-r-models, S-r-req-ids, S-r-count, A-follow-links, A-link-dirs, L-no-amendment, L-adapters-list, L-serving-plan, L-written-raw, L-written-serving, L-bad-simulated. Each got a test that holds the check (one targeted message per not-the-plan case). A-follow-links and A-link-dirs were one guard written twice (os.walk does not follow links, and a filter dropped linked folders), so each survived alone; the filter is removed and its break dropped (the list is now 237: also the four new copy-selection breaks, A-ambiguous gone). Rerun of the 25 survivors plus the changed adapter breaks: 30 of 30 caught (`ts-n51/mut51-rerun.log`). `--check` passes on mutate_n51 (237), mutate_n41 (283) and mutate_n31 (137). mutate_n41's four breaks whose text moved with the shared code: 4 of 4 caught (`ts-n51/mut41-rerun.log`). mutate_n31's breaks on the guard and the pair checks: 10 of 11 caught, S-steps survived because M-e's length check now meets it first; a test that keeps the lists equal and changes only a summary's steps (5571afc), and the rerun is caught (`ts-n51/mut31-rerun2.log`).
 - 2026-12-11: gates on 5571afc. Full suite under the gate command: 2069 passed, 1 skipped (the contract proof, until results/n51 lands), pytest exit 0, 140.5 s with the mutation rerun running alongside (`ts-n51/suite-final.log`); `ruff check .` exit 0. `node_converge.py N5.1`: PASS, exit 0 (proofs and proofs-run skip: no green row; `ts-n51/converge2.log`). The proofs dry run with TS-05 green in memory is not done: the contract proof skips until the run lands, so proofs-run would fail by design.
+- 2026-12-11: the owner's answers (2026-12-10, about 21:00Z, relayed word for word by the orchestrator) are D-23: "Accept all (Recommended)" for OD-1 to OD-10 and OD-12, "20%, at every level (Recommended)" for OD-11, "This week, after review (Recommended)" for OD-13; the expansion to options is the orchestrator's reading. docs/prereg.md gains Amendment 3 with every slot filled from them (the recommended values, the Kaggle hours slot saying this week after review, the adapters slot naming the fallback); docs/prereg-n51-draft.md is removed; configs/serve/multilora.yaml is unchanged (it held the recommended options). The notebook's `PREREG_SHA256` pins the committed prereg (915d9903…) and its "not runnable yet" note is gone. Tests: the committed amendment holds the owner's words and the parsed slots as literals and allows the serving config; a Save & Run All end to end with the committed prereg as the clone's passes setup's pin; the N5.1 helpers read the committed amendment (and cut it off where a case adds its own); the N4.1 notebook tests now use the N4.1-era prereg (the committed file with Amendment 3 cut off), whose sha256 is still the pinned 4a0f6a76… and equals `git show t2s-n41-v1:docs/prereg.md`. The CPU pipeline's serving report now applies the owner's criteria (a simulated verdict). mutate_n51's notebook break moved to the pin (N-prereg-pin): caught.
+- 2026-12-11: gates after the amendment. Full suite: 2070 passed, 1 skipped (the contract proof), pytest exit 0, 141.2 s (`ts-n51/suite-d23.log`); `ruff check .` exit 0; `--check` exit 0 on mutate_n51 (237), mutate_n41 (283) and mutate_n31 (137); N-prereg-pin caught (`ts-n51/mut51-pin.log`); `node_converge.py N5.1`: PASS, exit 0 (proofs and proofs-run skip: no green row; `ts-n51/converge-d23.log`). docs/prereg.md sha256 915d990341a175a14c85e5eef82d84c3e1b83662efc8a5003d36172df021fb5b. Next: a fresh pre-run review of this commit, then the tag `t2s-n51-v1`.

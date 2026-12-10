@@ -26,31 +26,45 @@ def _cfg(root: Path | None = None) -> dict:
     return serve.load_config((root or ROOT) / "configs" / "serve" / "multilora.yaml")
 
 
-def test_the_slot_list_is_exactly_these_sixteen_and_the_draft_has_each_unfilled():
-    assert list(guards.N51_SLOTS) == SLOTS and list(h.recommended_slots()) == SLOTS
+def test_the_slot_list_is_exactly_these_sixteen():
+    assert list(guards.N51_SLOTS) == SLOTS and list(h.committed_slots()) == SLOTS
     assert guards.N51_AMENDMENT == "Amendment 3: N5.1 promotion gate and multi-LoRA serving"
     assert guards.AMENDMENTS["n51"] == (guards.N51_AMENDMENT, guards.N51_SLOTS)
-    draft = guards.amendment_slots(h.DRAFT.read_text(), guards.N51_AMENDMENT)
-    assert list(draft) == SLOTS and all(v.startswith("OWNER TO SET") for v in draft.values())
 
 
-def test_the_committed_prereg_has_no_amendment_3_and_stays_filled_for_every_other_node():
+def test_the_committed_amendment_3_is_the_owner_s_answers_and_allows_the_serving_config():
+    """D-23, word for word where the owner wrote words, and the slots the guard reads as literals (L-18)."""
     text = (ROOT / "docs" / "prereg.md").read_text()
-    assert guards.amendment_slots(text, guards.N51_AMENDMENT) is None
-    assert guards.prereg_problems(text) == []
+    section = guards.amendment_section(text, guards.N51_AMENDMENT)
+    for words in ('"Accept all (Recommended)"', '"20%, at every level (Recommended)"',
+                  '"This week, after review (Recommended)"', "the orchestrator's reading, not the owner's words"):
+        assert words in section, words
+    assert guards.prereg_problems(text) == [] and guards.n51_prereg_problems(_cfg()) == []
+    p = serve.parse_amendment(h.committed_slots())
+    assert p["candidates"] == ["run-a", "run-2gpu", "run-qlora"]
+    assert p["bad"] == {"corruption": "noise", "source": "run-a", "scale": None}
+    assert p["default_rule"] == ("highest_exec_acc", None)
+    assert p["setups"] == ["base", "single", "multi", "base-again"]
+    assert p["served"] == {"single": ["run-a"], "multi": ["run-a", "run-2gpu", "run-qlora"]}
+    assert (p["max_tokens"], p["levels"], p["requests"], p["warmup"], p["repeats"]) == (64, [1, 4, 16], 64, 8, 3)
+    assert p["criteria"] == {"metric": "e2e", "threshold": 0.2, "applies": None, "failed": "invalid"}
+    assert not (ROOT / "docs" / "prereg-n51-draft.md").exists(), "the draft is removed once the amendment is in"
 
 
-def test_measured_n51_steps_refuse_without_the_amendment_and_the_gate_never_promotes_an_unverified_adapter(tmp_path):
+def test_measured_n51_steps_refuse_without_the_amendment_and_the_gate_never_promotes_an_unverified_adapter(tmp_path,
+                                                                                                            monkeypatch):
     """TS-05 safety proof."""
     cfg = _cfg()
-    # 1. The committed prereg (no Amendment 3): every measured N5.1 step refuses.
-    problems = guards.n51_prereg_problems(cfg)
+    # 1. A prereg without Amendment 3: every measured N5.1 step refuses, the CLI before touching anything.
+    bare = h.make_root(tmp_path / "bare", h.prereg_without_n51())
+    problems = guards.n51_prereg_problems(cfg, bare)
     assert any("Amendment 3" in p for p in problems)
     with pytest.raises(guards.RefusedRun, match="Amendment 3"):
-        guards.check_n51(cfg)
+        guards.check_n51(cfg, bare)
     with pytest.raises(guards.RefusedRun, match="Amendment 3"):
-        guards.check_measured_run(train.load_config(ROOT / "configs" / "train" / "lora_1gpu.yaml"), GOOD,
+        guards.check_measured_run(train.load_config(ROOT / "configs" / "train" / "lora_1gpu.yaml"), GOOD, bare,
                                   amendment="n51")
+    monkeypatch.setattr(guards, "ROOT", bare)
     for argv in (["gate", "--data", str(tmp_path / "none"), "--results", str(tmp_path / "r")],
                  ["serve-bench", "--setup", "base", "--data", str(tmp_path / "none"), "--results", str(tmp_path / "r"),
                   "--adapters", str(tmp_path / "a")],
@@ -62,7 +76,7 @@ def test_measured_n51_steps_refuse_without_the_amendment_and_the_gate_never_prom
             cli.main(argv)
     assert not (tmp_path / "r").exists() and not (tmp_path / "a").exists(), "nothing written before the guard"
     # 2. One unfilled slot is enough.
-    root = h.make_root(tmp_path, h.prereg_with_n51({"Overhead threshold": "OWNER TO SET"}))
+    root = h.make_root(tmp_path / "one", h.prereg_with_n51({"Overhead threshold": "OWNER TO SET"}))
     assert any("Overhead threshold" in p for p in guards.n51_prereg_problems(_cfg(root), root))
     # 3. The gate refuses an adapter whose evaluated sha256 is not the expected one: no decision, no default.
     n41 = ROOT / "results" / "n41" / "eval"

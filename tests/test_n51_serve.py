@@ -483,9 +483,10 @@ def test_threshold_applies_forms(value, want):
 
 
 def test_the_criteria_come_from_the_prereg_only():
-    from n51_helpers import prereg_with_n51
+    from n51_helpers import prereg_with_n51, prereg_without_n51
 
-    assert serve.criteria_from_prereg((ROOT / "docs" / "prereg.md").read_text()) is None
+    assert serve.criteria_from_prereg(prereg_without_n51()) is None
+    assert serve.criteria_from_prereg((ROOT / "docs" / "prereg.md").read_text()) == CRIT, "the owner's (D-23)"
     assert serve.criteria_from_prereg(prereg_with_n51({"Overhead threshold": "at most 15%"}))["threshold"] == 0.15
 
 

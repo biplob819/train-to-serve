@@ -140,10 +140,12 @@ def test_n51_pipeline_end_to_end_on_cpu(run, tmp_path):
     cfg = serve.load_config(run["scfg"])
     assert serve.raw_schema_problems(run["res"]) == []
     rep = json.loads((run["res"] / "serving.json").read_text())
-    assert rep["problems"] == [] and rep["simulated"] is True and rep["verdict"] == "no criteria"
+    criteria = serve.criteria_from_prereg((ROOT / "docs" / "prereg.md").read_text())  # the owner's (D-23)
+    assert rep["problems"] == [] and rep["simulated"] is True and rep["criteria"] == criteria
+    assert rep["verdict"] in ("PASS", "FAIL") and set(rep["verdict_levels"]) == {"1", "2"}, "every level"
     assert set(rep["setups"]) == {"base", "single", "multi", "base-again"}
     assert set(rep["overhead"]["multi"]) == {"1", "2"}
-    assert serve.check(run["res"], cfg, None) == []
+    assert serve.check(run["res"], cfg, criteria) == []
 
 
 def test_the_corrupted_adapter_is_a_real_peft_adapter_with_the_same_tensors(run):

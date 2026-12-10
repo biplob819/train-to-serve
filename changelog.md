@@ -67,4 +67,4 @@
 - `t2s adapters-fetch` (t2s.adapters): the N2.1, N3.1 and N4.1 adapters from the earlier kernels' outputs under /kaggle/input, kept only with their committed sha256; no weights in git and no upload (orchestrator step: `kernel_sources` in the kernel metadata).
 - Amendment 3 guard on every measured N5.1 step; `t2s land --node N5.1`; the Kaggle notebook notebooks/kaggle/n51_promote_serve.ipynb (N3.1's step runner word for word; TAG and PREREG_SHA256 wait for the owner and the pre-run review); Makefile targets; harness/mutate_n51.py. D-22.
 - Minors carried from N4.1: M2, the suite runs in 4 pytest-xdist workers with `--dist loadfile` (D-21; 244 s serial before N5.1, 131 s with N5.1's tests); M-b, the probe's compute-log line says "peak through the step" (L-22); M-e, `pair_problems` refuses step-token lists of different lengths.
-
+- 2026-12-11: the owner's answers (D-23): every recommended option, the 20% at every level, the run this week after review. Amendment 3 committed in docs/prereg.md (sha256 915d9903…), the draft removed, the notebook pinned to it; the tag `t2s-n51-v1` waits for a READY pre-run review.

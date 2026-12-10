@@ -73,13 +73,27 @@ def test_the_step_runner_is_n31_s_word_for_word():
         assert mine[name] == theirs[name], f"{name} differs from the N3.1 notebook's: change both, or neither"
 
 
-def test_the_tag_and_prereg_pin_wait_for_the_owner_and_the_review():
+def test_the_tag_is_named_and_the_prereg_sha_is_the_committed_amendment_s():
     code = _code()
     assert re.search(r'^TAG = "t2s-n51-v1"', code, re.MULTILINE) and "--branch {TAG}" in code
-    assert re.search(r"^PREREG_SHA256 = None", code, re.MULTILINE), "set only after Amendment 3 and the review"
-    assert "Not runnable yet" in _cells()[0][0]
+    m = re.search(r'^PREREG_SHA256 = "([0-9a-f]{64})"', code, re.MULTILINE)
+    assert m, "pinned once the owner's Amendment 3 is committed (D-23)"
+    assert m.group(1) == hashlib.sha256((ROOT / "docs" / "prereg.md").read_bytes()).hexdigest(), \
+        "the notebook pins the committed prereg: a prereg edit needs a new sha and a new review"
+    assert "Not runnable yet" not in _cells()[0][0]
     setup = _cell("def setup(")
     assert setup.index("assert got == PREREG_SHA256") < setup.index("pip install"), "the prereg check comes first"
+
+
+def test_setup_accepts_the_committed_prereg_and_refuses_any_other(tmp_path, monkeypatch):
+    """Save & Run All against a stand-in remote whose prereg is the committed file: setup passes the pin. The same
+    run with the notebook's pin against another prereg stops at setup before any install."""
+    remote_prereg = (ROOT / "docs" / "prereg.md").read_text()
+    _ns, out = run_notebook(tmp_path / "ok", monkeypatch, pin=False, prereg=remote_prereg)
+    with zipfile.ZipFile(out / "n51_results.zip") as z:
+        session = json.loads(z.read("n51/session.json"))
+    assert session["failed_step"] is None, session["error"]
+    assert session["prereg_sha256"] == hashlib.sha256(remote_prereg.encode()).hexdigest()
 
 
 def test_ibench_is_installed_in_the_vllm_venv_at_the_pinned_tag():
@@ -246,10 +260,10 @@ elif "serve-report" in args:
             "GIT_CONFIG_VALUE_0": "https://github.com/biplob819/train-to-serve", "PY": str(py)}
 
 
-def _remote(tmp: Path) -> Path:
+def _remote(tmp: Path, prereg: str = "reviewed prereg\n") -> Path:
     remote = tmp / "remote"
     (remote / "docs").mkdir(parents=True)
-    (remote / "docs" / "prereg.md").write_text("reviewed prereg\n")
+    (remote / "docs" / "prereg.md").write_text(prereg)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
            "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
@@ -258,13 +272,14 @@ def _remote(tmp: Path) -> Path:
     return remote
 
 
-def run_notebook(tmp: Path, monkeypatch, fail: str = "", pin: bool = True):
+def run_notebook(tmp: Path, monkeypatch, fail: str = "", pin: bool = True, prereg: str = "reviewed prereg\n"):
     import importlib.metadata as md
 
     import torch
 
+    tmp.mkdir(parents=True, exist_ok=True)
     venv = tmp / "vllmvenv"
-    remote = _remote(tmp)
+    remote = _remote(tmp, prereg)
     env = _fake_tools(tmp, remote, venv)
     py = env.pop("PY")
     for k, v in env.items():

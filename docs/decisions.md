@@ -312,6 +312,18 @@ The pushes after 2026-12-05 were made with no explicit go from the owner. The ow
 **Why it loses:** it is 40 lines that call ibench's request function and return ibench's result type, and a test pins that it sends exactly what ibench's pool sends for one model. Adding a per-prompt model to ibench is a change to another repo, outside this node; when ibench has it, the pool is replaced by a pin bump.
 **Reopen if:** the owner's answers pick an option the build does not cover (OD-5 c retraining, OD-6 c base on the LoRA engine, OD-7 b synthetic prompts), or the GPU shows vLLM 0.34.0's server cannot serve three adapters on a T4.
 
+## D-23: N5.1 runs the recommended gate and serving plan, with the 20% applied at every level (owner, 2026-12-10)
+
+**Date:** 2026-12-10 · **Decided by:** the owner, at about 21:00Z, before any measured N5.1 run, answering N5.1's open decisions (specs/N5.1-promotion-multilora/spec.md, OD-1 to OD-13) in the question widget of the orchestrating session; the orchestrator relayed the answers to the builder word for word, and the builder recorded them. The owner's words:
+
+1. N5.1 setup (OD-1 to OD-10 and OD-12): "Accept all (Recommended)".
+2. OD-11, the threshold and where it applies: "20%, at every level (Recommended)".
+3. OD-13, when: "This week, after review (Recommended)".
+
+**Decision (the orchestrator's reading of those answers, not the owner's words):** OD-1 (a) candidates N2.1 run-a, N3.1 run-2gpu and N4.1 run-qlora; OD-2 (a) the bad adapter is run-a's with every LoRA B replaced by seeded noise (seed 0) of the same norm; OD-3 (a) only its recipe is published, no weights zipped; OD-4 (a) the default is the promoted candidate with the highest execution accuracy; OD-5 (a) the adapters reach Kaggle as the N2.1, N3.1 and N4.1 kernels' saved outputs attached as inputs, falling back to (b) a private Kaggle dataset of the same zips; OD-6 (a) setups base, single (run-a), multi (run-a, run-2gpu, run-qlora) and base-again; OD-7 (a) the held-out prompts in committed order, 64 output tokens, greedy, ignore_eos; OD-8 (a) concurrency 1, 4 and 16; OD-9 (a) 64 measured and 8 warm-up requests per level, 3 repeats; OD-10 (a) end-to-end p50 pooled over the repeats is judged, the rest reported; OD-11 multi-LoRA adds at most 20% to that p50 against base, at every level; OD-12 (a) a level with any failed request is invalid; OD-13 (a) one free Kaggle session this week, after a READY pre-run review and when `kaggle quota` covers the 5.92 h cap (about 1.1-1.7 h expected).
+**Where it shows:** docs/prereg.md, "Amendment 3: N5.1 promotion gate and multi-LoRA serving" (every slot filled from these answers; docs/prereg-n51-draft.md is removed); configs/serve/multilora.yaml is unchanged (it already held the recommended options); the notebook's `PREREG_SHA256` now pins the committed prereg.
+**Reopen if:** the pre-run review or the GPU shows a recommended option cannot run on Kaggle's T4 (then that option goes back to the owner before any run), or the earlier kernels' outputs cannot be mounted and the fallback dataset is needed (an orchestrator step, recorded in RUN-STATE).
+
 ## Owner-written decisions
 
 The owner writes these entries in the owner's own words, once the evidence exists. Build sessions leave them alone and never draft them.

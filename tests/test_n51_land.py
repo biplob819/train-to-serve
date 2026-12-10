@@ -450,7 +450,7 @@ def test_expectations_come_from_the_tag(repo):
 
 
 def test_a_tag_whose_prereg_has_no_amendment_3_is_refused(tmp_path):
-    r = _repo(tmp_path / "r", prereg=(ROOT / "docs" / "prereg.md").read_text())
+    r = _repo(tmp_path / "r", prereg=h.prereg_without_n51())
     with pytest.raises(land_n51.Refused, match="no measured N5.1 run can have run from this tag"):
         land_n51.expectations(r, TAG)
 

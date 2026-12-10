@@ -31,6 +31,12 @@ SHARED = ("_process_table", "_descendants", "_live", "_signal_tree", "_stop", "r
 SHARED_CONSTANTS = ("OUT_TIMEOUT_S", "TAIL_CHARS", "KILL_GRACE_S", "PIPE_JOIN_S", "PID_MAX_PATH", "PY")
 
 
+def prereg_n41_era() -> str:
+    """docs/prereg.md as tag t2s-n41-v1 has it: the committed file with N5.1's Amendment 3 (D-23) cut off. Its sha256 is
+    still the notebook's pinned 4a0f6a76..., checked against `git show t2s-n41-v1:docs/prereg.md`."""
+    return (ROOT / "docs" / "prereg.md").read_text().split("\n## Amendment 3: N5.1", 1)[0]
+
+
 def _cells(nb: Path = NB):
     doc = json.loads(nb.read_text())
     assert doc["metadata"]["kaggle"] == {"accelerator": "nvidiaTeslaT4", "isInternetEnabled": True}
@@ -96,7 +102,7 @@ def test_the_tag_is_pinned_and_the_prereg_sha_is_the_committed_amendment_s():
     assert re.search(r'^TAG = "t2s-n41-v1"', code, re.MULTILINE) and "--branch {TAG}" in code
     m = re.search(r'^PREREG_SHA256 = "([0-9a-f]{64})"', code, re.MULTILINE)
     assert m, "pinned once the owner's Amendment 2 is committed (D-18)"
-    assert m.group(1) == hashlib.sha256((ROOT / "docs" / "prereg.md").read_bytes()).hexdigest(), \
+    assert m.group(1) == hashlib.sha256(prereg_n41_era().encode()).hexdigest(), \
         "the notebook pins the committed prereg: a prereg edit needs a new sha and a new review"
     assert "Not runnable yet" not in _cells()[0][0]
     setup = _cells()[_cell_index("def setup(")][0]
@@ -344,7 +350,7 @@ def run_notebook(tmp: Path, monkeypatch, fail: str = "", prereg: str | None = No
 
     import torch
 
-    prereg = (ROOT / "docs" / "prereg.md").read_text() if prereg is None else prereg
+    prereg = prereg_n41_era() if prereg is None else prereg
     venv = tmp / "vllmvenv"
     env = _fake_tools(tmp, _remote(tmp, prereg), venv)
     py = env.pop("PY")
@@ -383,7 +389,7 @@ CASES = {"": (None, True), "prereg": ("setup", False), "vllm-smoke": ("vllm-smok
 
 @pytest.mark.parametrize("fail", list(CASES))
 def test_a_run_leaves_no_clone_and_no_git_in_the_saved_working_dir(tmp_path, monkeypatch, fail):
-    prereg = (ROOT / "docs" / "prereg.md").read_text().replace("-2 points", "-3 points") if fail == "prereg" else None
+    prereg = prereg_n41_era().replace("-2 points", "-3 points") if fail == "prereg" else None
     ns, out = run_notebook(tmp_path, monkeypatch, fail="" if fail == "prereg" else fail, prereg=prereg)
     saved = sorted(p.relative_to(out).as_posix() for p in out.rglob("*"))
     assert not [p for p in saved if ".git" in p.split("/") or "results" in p.split("/")], saved
