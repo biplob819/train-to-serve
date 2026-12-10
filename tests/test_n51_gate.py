@@ -240,7 +240,14 @@ def test_an_inconsistent_pred_error_is_refused(n41_passes, tmp_path):
     _refused(_decide(d, ["run-lora", "run-qlora"], EXP41), "run-qlora: row")
 
 
-@pytest.mark.parametrize("key", list(gate.ENGINE_KEYS))
+ENGINE_KEYS = ["engine", "engine_version", "engine_args", "sampling", "generation"]  # the test's own list (L-18)
+
+
+def test_the_engine_keys_are_exactly_these():
+    assert list(gate.ENGINE_KEYS) == ENGINE_KEYS
+
+
+@pytest.mark.parametrize("key", ENGINE_KEYS)
 def test_a_pass_from_another_engine_or_settings_is_refused(n41_passes, tmp_path, key):
     d = _with(n41_passes, tmp_path)
     meta = json.loads((d / "run-qlora" / "meta.json").read_text())

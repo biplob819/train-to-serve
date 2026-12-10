@@ -99,7 +99,7 @@ def breaks() -> list[Break]:
     slots = _span(G, "N41_SLOTS = (", ")")
     for label in N41_SLOTS:
         add(_b(f"G-slot-key-{label.lower().replace(' ', '-')}", G, slots, _without(slots, label), G_T))
-    add(_b("G-registered", G, ', "n41": (N41_AMENDMENT, N41_SLOTS)}', "}", G_T))
+    add(_b("G-registered", G, ', "n41": (N41_AMENDMENT, N41_SLOTS),', ",", G_T))
     add(_b("G-base-prereg-first", G, "    problems = prereg_problems(text)\n    section = amendment_slots(text, "
                                      "N41_AMENDMENT)",
            "    problems = []\n    section = amendment_slots(text, N41_AMENDMENT)", G_T))
@@ -110,10 +110,10 @@ def breaks() -> list[Break]:
     add(_b("G-negation-read", G, "    return m.group(1) is None", "    return True", G_T))
     add(_b("G-criteria-parsed", G, "        methods.parse_criteria(section)\n", "", G_T))
     add(_b("G-target-parsed", G, '        methods.parse_target(section["Target loss"])', "        pass", G_T))
-    add(_b("G-dispatch", G, '        check = n41_prereg_problems if amendment == "n41" else n31_prereg_problems',
-           "        check = n31_prereg_problems", G_T))
+    add(_b("G-dispatch", G, '(n41_prereg_problems if amendment == "n41" else n31_prereg_problems)([cfg], root)',
+           "n31_prereg_problems([cfg], root)", G_T))
     out += _offs(G, (G_T,), "G", {
-        "amendment-absent": "    if section is None:\n        return [*problems,",
+        "amendment-absent": "    if section is None:\n        return [*problems, (f\"docs/prereg.md has no '## {N41_AMENDMENT}'",
         "methods": '    if not re.search(pattern, slots["Methods"]):',
         "recipe-lora-skip": '    if method != "qlora":\n        return problems',
         "quant-type": '    if not re.search(rf"\\b{qtype}\\b", recipe, re.IGNORECASE):',
@@ -385,7 +385,7 @@ def _fullfit_breaks() -> list[Break]:
     })
     add(_b("L-ff-two-want", L, 'want_fb = True if fits else d.get("oom_stage") == "optimizer step"', "want_fb = True", L_T))
     add(_b("L-ff-two-facts", L, '("fits", "fwd_bwd_fits", "step_fits", "oom_stage",', '("fits", "oom_stage",', L_T))
-    add(_b("L-ff-two-reached", L, 'fit.get("fwd_bwd_fits") is True)', "True)", L_T))
+    add(_b("L-ff-two-reached", L, 'fit.get("fwd_bwd_fits") is True,\n', "True,\n", L_T))
     add(_b("L-ff-keys", L, '    p = [f"{w} has no {k}" for k in fullfit.REPORT_KEYS if k not in d]', "    p = []", L_T))
     lines = {
         "a": '    for key, want in (("ok", True), ("problems", []), ("simulated", False), ("cuda", True), ("judged", False),',
