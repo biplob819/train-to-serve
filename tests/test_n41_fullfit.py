@@ -26,7 +26,7 @@ MANIFEST = json.loads((ROOT / "results" / "data" / "gretel_manifest.json").read_
 GOOD = types.SimpleNamespace(data_hash=MANIFEST["data_hash"], splits={"eval": [None] * MANIFEST["counts"]["eval"]})
 # Its own lists (L-18): the tool's cannot shrink with its tests.
 STAGES = ["load", "forward", "backward", "optimizer step"]
-REPORT_KEYS = ["ok", "problems", "fits", "oom_stage", "error", "simulated", "cuda", "gpu_name", "device_total_mb",
+REPORT_KEYS = ["ok", "problems", "fits", "fwd_bwd_fits", "step_fits", "oom_stage", "error", "simulated", "cuda", "gpu_name", "device_total_mb",
                "model", "model_revision", "dtype", "params", "trainable_params", "trainable_tensors", "batch",
                "seq_len_max", "batch_tokens", "peak_mem_alloc_mb_fwd_bwd", "peak_mem_alloc_mb_step",
                "peak_mem_alloc_mb_at_oom", "peak_mem_reserved_mb", "optimizer", "fused", "lr", "optimizer_states",
@@ -118,6 +118,7 @@ def test_the_probe_runs_forward_backward_and_one_adamw_step_on_the_longest_micro
     rep = fullfit.probe(cfg, prepared)
     assert sorted(rep) == sorted(REPORT_KEYS)
     assert rep["ok"] is True and rep["problems"] == [] and rep["fits"] is True and rep["oom_stage"] is None
+    assert rep["fwd_bwd_fits"] is True and rep["step_fits"] is True, "D-20: two answers"
     assert rep["simulated"] is True and rep["judged"] is False and rep["cuda"] is False
     assert rep["trainable_params"] == rep["params"] > 0, "every weight is trainable"
     assert rep["optimizer_states"] == rep["trainable_tensors"] > 0, "AdamW's state is allocated for every weight"
@@ -148,6 +149,8 @@ def test_an_out_of_memory_error_at_any_stage_is_a_result_not_a_failure(tiny, mon
     monkeypatch.setattr(*target, boom)
     rep = fullfit.probe(cfg, prepared)
     assert rep["fits"] is False and rep["oom_stage"] == stage and OOM in rep["error"]
+    assert rep["fwd_bwd_fits"] is (stage == "optimizer step"), "forward+backward fits only if the step ran out"
+    assert rep["step_fits"] is False, "the first optimizer step does not fit (or is not reached)"
     assert rep["ok"] is True and rep["problems"] == [], "a measured no is a result"
     assert sorted(rep) == sorted(REPORT_KEYS)
 

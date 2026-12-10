@@ -97,7 +97,7 @@ def _results(tmp: Path, expect) -> Path:
                "steps_min": {"setup": 4.0, "vllm-smoke": 3.4, "prep": 0.7, "train-lora": 62.0, "train-qlora": 80.0,
                              "generate": 12.0, "report": 1.0, "full-fit": 4.0},
                "prereg_sha256": expect.prereg_sha256, "failed_step": None, "error": None, "error_tail": None,
-               "session_hours": 2.73, "finished_at": "2026-12-12T10:00:00Z"}
+               "full_fit_error": None, "session_hours": 2.73, "finished_at": "2026-12-12T10:00:00Z"}
     (res / "session.json").write_text(json.dumps(session, indent=2))
     (res / "pip-freeze.txt").write_text("torch==2.11.0+cu130\nbitsandbytes==0.50.2\n")
     (res / "pip-freeze-vllm.txt").write_text("vllm==0.34.0\n")
@@ -107,7 +107,7 @@ def _results(tmp: Path, expect) -> Path:
 def full_fit(expect) -> dict:
     """results/n41/full_fit.json as `t2s full-fit` writes it on a T4 (the probe config at the tag), fits."""
     f = expect.cfg_fullfit
-    return {"ok": True, "problems": [], "fits": True, "oom_stage": None, "error": None, "simulated": False,
+    return {"ok": True, "problems": [], "fits": True, "fwd_bwd_fits": True, "step_fits": True, "oom_stage": None, "error": None, "simulated": False,
             "cuda": True, "gpu_name": "Tesla T4", "device_total_mb": 14930.6, "model": f["model"]["name"],
             "model_revision": f["model"]["revision"], "dtype": "float32", "params": 494_032_768,
             "trainable_params": 494_032_768, "trainable_tensors": 290, "batch": 8, "seq_len_max": 512,
@@ -161,9 +161,10 @@ def test_a_valid_zip_lands_in_results_n41(tmp_path, built):
     assert info["status"] == "full" and info["tag"] == TAG and info["tool"] == "t2s land --node N4.1"
     assert set(info["run_ids"]) == {"run-lora", "run-qlora"}
     assert "N4.1" in out.log_row and "T4" in out.log_row
-    assert "full fine-tune probe (Qwen/Qwen2.5-0.5B-Instruct): fits, peak 10200 MiB" in out.log_row
-    assert info["full_fit"] == {"fits": True, "oom_stage": None, "peak_mem_alloc_mb_step": 10200.0,
-                                "peak_mem_alloc_mb_fwd_bwd": 6400.0}
+    assert ("full fine-tune probe (Qwen/Qwen2.5-0.5B-Instruct, fused AdamW, not judged): forward+backward fits: yes "
+            "(peak 6400 MiB); first optimizer step fits: yes (peak 10200 MiB)") in out.log_row
+    assert info["full_fit"] == {"fits": True, "fwd_bwd_fits": True, "step_fits": True, "oom_stage": None,
+                                "peak_mem_alloc_mb_step": 10200.0, "peak_mem_alloc_mb_fwd_bwd": 6400.0}
     assert any("tests/test_n41_methods_run.py" in c for c in out.next_commands)
     assert land_n41.format_outcome(out).startswith("PASS")
 
@@ -217,7 +218,7 @@ def test_each_required_file_is_required_in_a_full_run(tmp_path, built, rel):
 # Its own list (L-18): dropping a key from land_n41.SESSION_KEYS cannot drop its test too.
 SESSION_REQUIRED = ["provider", "tag", "commit", "prereg_sha256", "failed_step", "error", "gpus", "driver_cuda",
                     "cuda_visible_devices", "cuda_device_order", "kernel_python", "kernel_packages", "vllm",
-                    "cpu_count", "steps_min", "session_hours", "finished_at"]
+                    "cpu_count", "steps_min", "full_fit_error", "session_hours", "finished_at"]
 
 
 @pytest.mark.parametrize("key", SESSION_REQUIRED)
@@ -314,10 +315,10 @@ def test_registry_run_ids_must_be_the_summaries(tmp_path, built):
 
 def test_a_failed_step_lands_partial_with_only_earlier_files(tmp_path, built):
     root, expect = built
-    _edit(root / "session.json", lambda s: s.update(failed_step="train-qlora", error="BudgetExceeded: slow",
+    _edit(root / "session.json", lambda s: s.update(failed_step="train-lora", error="BudgetExceeded: slow",
                                                     error_tail=["slow"]))
     drop = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
-            if p.relative_to(root).as_posix().startswith(("runs/run-qlora/", "eval/"))} | {"methods.json", "gold.json",
+            if p.relative_to(root).as_posix().startswith(("runs/run-lora/", "eval/"))} | {"methods.json", "gold.json",
                                                                                          "full_fit.json"}
     out, target = _land(tmp_path, root, expect, drop=drop)
     assert out.landed and out.status == "partial", out.problems
@@ -325,7 +326,8 @@ def test_a_failed_step_lands_partial_with_only_earlier_files(tmp_path, built):
     assert "PARTIAL" in out.log_row and any("not produced" in n for n in out.notes)
 
 
-@pytest.mark.parametrize("failed, later", [("train-qlora", "runs/run-qlora/train_summary.json"),
+@pytest.mark.parametrize("failed, later", [("train-lora", "runs/run-lora/train_summary.json"),
+                                           ("train-qlora", "runs/run-lora/step_tokens.jsonl"),
                                            ("prep", "registry.sqlite"),
                                            ("generate", "eval/base/predictions.jsonl"),
                                            ("generate", "methods.json"),
@@ -341,7 +343,7 @@ def test_a_partial_zip_with_a_later_step_s_file_is_refused_by_name(tmp_path, bui
 @pytest.mark.parametrize("rel, step", [("quant_check.json", "setup"), ("smoke.json", "vllm-smoke")])
 def test_a_partial_run_past_a_check_must_carry_its_report(tmp_path, built, rel, step):
     root, expect = built
-    _edit(root / "session.json", lambda s: s.update(failed_step="train-lora", error="x", error_tail=["x"]))
+    _edit(root / "session.json", lambda s: s.update(failed_step="train-qlora", error="x", error_tail=["x"]))
     later = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
              if p.relative_to(root).as_posix().startswith(("runs/", "eval/"))} | {"methods.json", "gold.json",
                                                                                   "full_fit.json"}
@@ -355,8 +357,8 @@ def test_the_steps_a_partial_run_may_have_failed_at_are_the_notebook_s():
     code = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
     for step in land_n41.FAILABLE_STEPS:
         assert f'"{step}"' in code, step
-    assert land_n41.FAILABLE_STEPS == ("setup", "vllm-smoke", "prep", "train-lora", "train-qlora", "generate",
-                                       "report", "full-fit", "package")
+    assert land_n41.FAILABLE_STEPS == ("setup", "vllm-smoke", "prep", "train-qlora", "train-lora", "generate",
+                                       "report", "full-fit", "package"), "QLoRA trains first (review minor 3)"
 
 
 def test_a_prereg_edited_after_the_tag_is_refused(tmp_path, built):
@@ -411,6 +413,8 @@ def test_the_cli_dispatches_by_node(tmp_path, built, repo, capsys):
     ("optimizer_states", 12, "full_fit.json optimizer_states"),
     ("trainable_params", 1000, "full_fit.json trainable_params"),
     ("oom_stage", "forward", "full_fit.json oom_stage"),
+    ("fwd_bwd_fits", False, "full_fit.json fwd_bwd_fits"), ("step_fits", False, "full_fit.json step_fits"),
+    ("fwd_bwd_fits", None, "full_fit.json fwd_bwd_fits"),
 ])
 def test_a_probe_report_that_is_not_this_probe_is_refused(tmp_path, built, key, value, needle):
     root, expect = built
@@ -419,7 +423,7 @@ def test_a_probe_report_that_is_not_this_probe_is_refused(tmp_path, built, key, 
     assert not out.landed and any(p.startswith(needle) for p in out.problems), (key, out.problems)
 
 
-@pytest.mark.parametrize("key", ["fits", "oom_stage", "peak_mem_alloc_mb_step", "versions"])
+@pytest.mark.parametrize("key", ["fits", "fwd_bwd_fits", "step_fits", "oom_stage", "peak_mem_alloc_mb_step", "versions"])
 def test_each_probe_report_key_is_required(tmp_path, built, key):
     root, expect = built
     _edit(root / "full_fit.json", lambda d: d.pop(key))
@@ -429,16 +433,34 @@ def test_each_probe_report_key_is_required(tmp_path, built, key):
 
 def test_a_probe_that_ran_out_of_memory_lands_as_does_not_fit(tmp_path, built):
     root, expect = built
-    _edit(root / "full_fit.json", lambda d: d.update(fits=False, oom_stage="optimizer step", error="CUDA out of memory",
-                                                    peak_mem_alloc_mb_step=None, peak_mem_alloc_mb_at_oom=14100.0,
-                                                    optimizer_states=0))
+    _edit(root / "full_fit.json", lambda d: d.update(fits=False, step_fits=False, oom_stage="optimizer step",
+                                                    error="CUDA out of memory", peak_mem_alloc_mb_step=None,
+                                                    peak_mem_alloc_mb_at_oom=14100.0, optimizer_states=0))
     out, _ = _land(tmp_path, root, expect)
     assert out.landed and out.problems == [], out.problems
-    assert "full fine-tune probe (Qwen/Qwen2.5-0.5B-Instruct): does not fit (out of memory at optimizer step)" \
-        in out.log_row
+    assert ("forward+backward fits: yes (peak 6400 MiB); first optimizer step fits: no (out of memory at optimizer "
+            "step)") in out.log_row
+
+
+def test_a_probe_that_ran_out_of_memory_in_backward_says_both_do_not_fit(tmp_path, built):
+    root, expect = built
+    _edit(root / "full_fit.json", lambda d: d.update(fits=False, fwd_bwd_fits=False, step_fits=False,
+                                                    oom_stage="backward", error="CUDA out of memory",
+                                                    peak_mem_alloc_mb_fwd_bwd=None, peak_mem_alloc_mb_step=None,
+                                                    peak_mem_alloc_mb_at_oom=14600.0, optimizer_states=None))
+    out, _ = _land(tmp_path, root, expect)
+    assert out.landed and out.problems == [], out.problems
+    assert ("forward+backward fits: no (out of memory at backward); first optimizer step fits: no (not reached)"
+            in out.log_row)
 
 
 @pytest.mark.parametrize("edit, needle", [
+    ({"fits": False, "step_fits": False, "oom_stage": "backward", "error": "CUDA out of memory"},
+     "full_fit.json fwd_bwd_fits"),
+    ({"fits": False, "step_fits": False, "fwd_bwd_fits": False, "oom_stage": "optimizer step",
+      "error": "CUDA out of memory"}, "full_fit.json fwd_bwd_fits"),
+    ({"fits": False, "step_fits": True, "oom_stage": "optimizer step", "error": "CUDA out of memory"},
+     "full_fit.json step_fits"),
     ({"fits": False, "oom_stage": None, "error": "CUDA out of memory"}, "full_fit.json oom_stage"),
     ({"fits": False, "oom_stage": "unpacking", "error": "CUDA out of memory"}, "full_fit.json oom_stage"),
     ({"fits": False, "oom_stage": "backward", "error": ""}, "full_fit.json error"),
@@ -463,4 +485,69 @@ def test_a_probe_report_from_a_run_that_failed_before_it_is_refused(tmp_path, bu
     root, expect = built
     _edit(root / "session.json", lambda s: s.update(failed_step="report", error="x", error_tail=["x"]))
     out, _ = _land(tmp_path, root, expect, drop={"methods.json", "gold.json"})
+    assert not out.landed and any(p.startswith("full_fit.json") for p in out.problems), out.problems
+
+
+# ---------- the probe runs after a later failure (review minor 4): only setup, vllm-smoke or prep skip it ----------
+
+def _failed_at(root: Path, step: str, full_fit_error=None) -> set[str]:
+    """session.json failed at `step`; the files that step and the later ones (but the probe) write, to drop."""
+    _edit(root / "session.json", lambda s: s.update(failed_step=step, error="RuntimeError: x", error_tail=["x"],
+                                                    full_fit_error=full_fit_error))
+    later = {"train-lora": ("runs/run-lora/", "eval/"), "generate": ("eval/",), "report": ("eval/",)}[step]
+    drop = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+            if p.relative_to(root).as_posix().startswith(later)}
+    return drop | {"methods.json", "gold.json"}
+
+
+@pytest.mark.parametrize("step", ["train-lora", "generate", "report"])
+def test_a_run_that_failed_after_prep_still_carries_the_probe(tmp_path, built, step):
+    root, expect = built
+    drop = _failed_at(root, step)
+    if step == "report":
+        drop -= {p for p in drop if p.endswith(("generations.jsonl", "meta.json"))}
+    out, target = _land(tmp_path, root, expect, drop=drop)
+    assert out.landed and out.status == "partial", out.problems
+    assert (target / "results" / "n41" / "full_fit.json").is_file()
+    assert json.loads((target / "results" / "n41" / "LANDING.json").read_text())["full_fit"]["fits"] is True
+
+
+def test_the_probe_after_a_later_failure_is_still_checked(tmp_path, built):
+    root, expect = built
+    drop = _failed_at(root, "generate")
+    _edit(root / "full_fit.json", lambda d: d.update(gpu_name="Tesla P100-PCIE-16GB"))
+    out, _ = _land(tmp_path, root, expect, drop=drop)
+    assert not out.landed and any(p.startswith("full_fit.json gpu_name") for p in out.problems), out.problems
+
+
+def test_a_run_that_failed_after_prep_without_the_probe_must_say_why(tmp_path, built):
+    root, expect = built
+    drop = _failed_at(root, "generate")
+    out, _ = _land(tmp_path, root, expect, drop=drop | {"full_fit.json"})
+    assert not out.landed and any(p.startswith("missing full_fit.json: the probe runs after a failure at generate")
+                                  for p in out.problems), out.problems
+
+
+def test_a_probe_that_failed_after_a_later_failure_is_a_note(tmp_path, built):
+    root, expect = built
+    drop = _failed_at(root, "generate", full_fit_error="RuntimeError: cuDNN")
+    out, _ = _land(tmp_path, root, expect, drop=drop | {"full_fit.json"})
+    assert out.landed and out.status == "partial", out.problems
+    assert any("full-fit also failed: RuntimeError: cuDNN" in n for n in out.notes), out.notes
+
+
+@pytest.mark.parametrize("failed", [None, "prep", "full-fit"])
+def test_a_probe_error_is_only_recorded_after_a_later_failure(tmp_path, built, failed):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s.update(full_fit_error="RuntimeError: x"))
+    if failed:
+        _edit(root / "session.json", lambda s: s.update(failed_step=failed, error="x", error_tail=["x"]))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith("session full_fit_error") for p in out.problems), out.problems
+
+
+def test_a_probe_report_after_a_prep_failure_is_refused(tmp_path, built):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s.update(failed_step="prep", error="x", error_tail=["x"]))
+    out, _ = _land(tmp_path, root, expect)
     assert not out.landed and any(p.startswith("full_fit.json") for p in out.problems), out.problems
