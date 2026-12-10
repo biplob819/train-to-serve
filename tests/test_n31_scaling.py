@@ -266,3 +266,15 @@ def test_configs_that_differ_outside_the_distribution_keys_are_not_comparable(tm
     h.fake_run(tmp_path, TWO, c2, world=2, s_per_step=2.0, run_id="r2")
     r = _rep(tmp_path, c1, c2)
     assert r["comparable"] is False and any(p.startswith("configs: train.lr") for p in r["problems"]), r["problems"]
+
+
+def test_step_token_lists_of_different_lengths_are_not_the_same_training():
+    """N4.1 verifier minor M-e: pair_problems compared the per-step tokens with zip(strict=False), so a run whose
+    step_tokens.jsonl stopped early (or ran on) matched on the steps both had."""
+    steps = [{"step": s, "tokens": 100 + s, "padded_tokens": 200 + s} for s in range(1, 6)]
+    summary = {"steps": 5, "probe_steps": 2, "data_hash": "d"}
+    one = {"summary": summary, "step_tokens": steps}
+    short = {"summary": summary, "step_tokens": steps[:4]}
+    problems = scaling.pair_problems(one, short, "on 1 GPU", "on 2")
+    assert problems == ["step_tokens: 5 steps on 1 GPU, 4 on 2: not the same micro-batches"], problems
+    assert scaling.pair_problems(one, {"summary": summary, "step_tokens": list(steps)}, "a", "b") == []

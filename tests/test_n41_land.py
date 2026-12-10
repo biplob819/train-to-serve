@@ -162,7 +162,7 @@ def test_a_valid_zip_lands_in_results_n41(tmp_path, built):
     assert set(info["run_ids"]) == {"run-lora", "run-qlora"}
     assert "N4.1" in out.log_row and "T4" in out.log_row
     assert ("full fine-tune probe (Qwen/Qwen2.5-0.5B-Instruct, fused AdamW, not judged): forward+backward fits: yes "
-            "(peak 6400 MiB); first optimizer step fits: yes (peak 10200 MiB)") in out.log_row
+            "(peak 6400 MiB); first optimizer step fits: yes (peak through the step 10200 MiB)") in out.log_row
     assert info["full_fit"] == {"fits": True, "fwd_bwd_fits": True, "step_fits": True, "oom_stage": None,
                                 "peak_mem_alloc_mb_step": 10200.0, "peak_mem_alloc_mb_fwd_bwd": 6400.0}
     assert any("tests/test_n41_methods_run.py" in c for c in out.next_commands)
