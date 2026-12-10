@@ -17,6 +17,9 @@ from t2s import baseline, evaluate
 ROOT = Path(__file__).resolve().parents[1]
 CFG_LORA = ROOT / "configs" / "train" / "lora_1gpu.yaml"
 CFG_QLORA = ROOT / "configs" / "train" / "qlora_1gpu.yaml"
+CFG_FULLFIT = ROOT / "configs" / "train" / "fullfit_0p5b.yaml"
+FULLFIT_MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
+FULLFIT_REVISION = "7ae557604adf67be50417f59c2c2f167def9a775"
 PREREG = ROOT / "docs" / "prereg.md"
 N41_HEADING = "## Amendment 2: N4.1 LoRA vs QLoRA"
 LORA, QLORA, BASE = "run-lora", "run-qlora", "base"
@@ -120,9 +123,28 @@ FILLED = {
     "Quality criterion": "QLoRA minus LoRA execution accuracy: 95% paired CI lower bound at least -3 points; "
                          "QLoRA passes the promotion rule against base",
     "Target loss": "trailing 50-step mean at or below 0.2125, reported, not judged",
+    "Full fine-tune": f"memory-fit probe only: {FULLFIT_MODEL} at {FULLFIT_REVISION}, reported, not judged",
     "Kaggle hours": "one session, capped at 8.33 h",
 }
 
 
 def amendment(slots: dict[str, str]) -> str:
     return "## Amendment 2: N4.1 LoRA vs QLoRA\n\n" + "".join(f"- **{k}**: {v}\n" for k, v in slots.items())
+
+
+def tiny_fullfit_config(tmp: Path, name: str = "fullfit_tiny.yaml", **train_over) -> Path:
+    """The real probe config with the tiny local model (fp32) and CPU settings, simulated, written standalone."""
+    import yaml
+
+    from t2s import fullfit
+
+    cfg = fullfit.load_config(CFG_FULLFIT)
+    cfg["simulated"] = True
+    cfg["model"] = {**h31.TINY_MODEL, "dtype": "float32"}
+    cfg["train"].update({**h31.TINY_TRAIN, **train_over})
+    cfg["data"] = {"val_size": 3, "seed": 0, "revision": None}
+    cfg["eval"] = {**cfg.get("eval", {}), "max_new_tokens": 8}
+    cfg.pop("prereg_amendment", None)
+    path = Path(tmp) / name
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    return path

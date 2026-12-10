@@ -18,7 +18,7 @@ from t2s import cli, guards, methods, train
 ROOT = Path(__file__).resolve().parents[1]
 PREREG = ROOT / "docs" / "prereg.md"
 SLOTS = ["Methods", "Model", "QLoRA recipe", "Global batch", "Steps", "LoRA baseline", "Repeats", "Eval",
-         "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Kaggle hours"]
+         "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Full fine-tune", "Kaggle hours"]
 UNFILLED = h.amendment(dict.fromkeys(SLOTS, "OWNER TO SET"))
 MANIFEST = json.loads((ROOT / "results" / "data" / "gretel_manifest.json").read_text())
 GOOD = types.SimpleNamespace(data_hash=MANIFEST["data_hash"], splits={"eval": [None] * MANIFEST["counts"]["eval"]})
@@ -38,7 +38,7 @@ def _cfgs():
     return [train.load_config(h.CFG_QLORA), train.load_config(h.CFG_LORA)]
 
 
-def test_the_slot_list_is_exactly_these_thirteen():
+def test_the_slot_list_is_exactly_these_fourteen():
     assert list(guards.N41_SLOTS) == SLOTS and list(h.FILLED) == SLOTS
     assert guards.N41_AMENDMENT == "Amendment 2: N4.1 LoRA vs QLoRA"
     assert guards.AMENDMENTS["n41"] == (guards.N41_AMENDMENT, guards.N41_SLOTS)
@@ -48,7 +48,7 @@ def test_the_committed_amendment_2_is_the_owner_s_answers_and_allows_the_n41_con
     """D-18, word for word in the slots the guard reads; the literal values are kept here (L-18)."""
     text = PREREG.read_text()
     slots = guards.amendment_slots(text, guards.N41_AMENDMENT)
-    assert [s for s in slots if s != "Full fine-tune"] == SLOTS, "the probe's slot is read by t2s full-fit (D-19)"
+    assert list(slots) == SLOTS
     assert guards.slot_problems(slots, guards.N41_SLOTS, "N4.1") == []
     assert guards.n41_prereg_problems(_cfgs()) == []
     assert methods.parse_criteria(slots) == {"memory": None, "speed": None,

@@ -1,11 +1,13 @@
 """N4.1 Kaggle notebook: N3.1's step runner reused word for word (its kill path is tested on a real torchrun launch in
 tests/test_n31_notebook.py, so the functions here must be the same source), the clone outside the saved folder
 (L-20), the CPU count from os.cpu_count() (L-21), one T4 for every step, bitsandbytes pinned and installed without
-dependencies, quant-check and both peft-checks in setup, the steps in order with their budgets, and a prereg sha256
-left unset so the notebook cannot run before the owner's amendment and the pre-run review."""
+dependencies, quant-check and both peft-checks in setup, the steps in order with their budgets (the full fine-tune
+memory-fit probe after the report, D-19), and the prereg sha256 pinned to the committed prereg with the owner's
+Amendment 2 (D-18)."""
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import json
 import re
@@ -20,7 +22,7 @@ from t2s import cli, train
 ROOT = Path(__file__).resolve().parents[1]
 NB = ROOT / "notebooks" / "kaggle" / "n41_lora_vs_qlora.ipynb"
 NB31 = ROOT / "notebooks" / "kaggle" / "n31_lora_2gpu.ipynb"
-STEPS = ("setup", "vllm-smoke", "prep", "train-lora", "train-qlora", "generate", "report", "package")
+STEPS = ("setup", "vllm-smoke", "prep", "train-lora", "train-qlora", "generate", "report", "full-fit", "package")
 SHARED = ("_process_table", "_descendants", "_live", "_signal_tree", "_stop", "run", "StaleWorkingDir", "measured",
           "hf_token_from_kaggle", "_out", "_pid_max", "_sha256_file")
 SHARED_CONSTANTS = ("OUT_TIMEOUT_S", "TAIL_CHARS", "KILL_GRACE_S", "PIPE_JOIN_S", "PID_MAX_PATH", "PY")
@@ -86,10 +88,14 @@ def test_the_step_runner_is_n31_s_word_for_word():
         assert mine[name] == theirs[name], f"{name} differs from the N3.1 notebook's: change both, or neither"
 
 
-def test_the_tag_is_pinned_and_the_prereg_sha_is_unset_until_the_owner_answers():
+def test_the_tag_is_pinned_and_the_prereg_sha_is_the_committed_amendment_s():
     code = _code()
     assert re.search(r'^TAG = "t2s-n41-v1"', code, re.MULTILINE) and "--branch {TAG}" in code
-    assert re.search(r"^PREREG_SHA256 = None\b", code, re.MULTILINE), "set only after the amendment and the review"
+    m = re.search(r'^PREREG_SHA256 = "([0-9a-f]{64})"', code, re.MULTILINE)
+    assert m, "pinned once the owner's Amendment 2 is committed (D-18)"
+    assert m.group(1) == hashlib.sha256((ROOT / "docs" / "prereg.md").read_bytes()).hexdigest(), \
+        "the notebook pins the committed prereg: a prereg edit needs a new sha and a new review"
+    assert "Not runnable yet" not in _cells()[0][0]
     setup = _cells()[_cell_index("def setup(")][0]
     assert setup.index("assert got == PREREG_SHA256") < setup.index("pip install"), "the prereg check comes first"
 
@@ -144,7 +150,8 @@ def test_the_steps_run_in_order():
     order = [_cell_index('measured("setup", setup)'), _cell_index('measured("vllm-smoke"'),
              _cell_index('measured("prep"'), _cell_index('measured("train-lora"'),
              _cell_index('measured("train-qlora"'), _cell_index('measured("generate"'),
-             _cell_index('measured("report"'), _cell_index("session = write_session()"),
+             _cell_index('measured("report"'), _cell_index('measured("full-fit"'),
+             _cell_index("session = write_session()"),
              _cell_index("package()\nbanner()")]
     assert order == sorted(order) and len(set(order)) == len(order)
 
@@ -152,7 +159,8 @@ def test_the_steps_run_in_order():
 def test_every_step_has_a_budget_and_the_training_steps_room_over_their_guard():
     b = _budget()
     assert tuple(b) == STEPS
-    assert sum(b.values()) == 500, "8.33 h at most (spec.md, Run plan)"
+    assert sum(b.values()) == 515, "8.58 h at most (spec.md, Run plan)"
+    assert b["full-fit"] == 15
     for step, cfg in (("train-lora", "configs/train/lora_1gpu.yaml"), ("train-qlora", "configs/train/qlora_1gpu.yaml")):
         assert b[step] * 60 - train.load_config(ROOT / cfg)["train"]["time_budget_s"] >= 40 * 60, step
 
@@ -165,6 +173,13 @@ def test_the_eval_runs_three_passes_on_one_vllm_engine_and_the_report_scores_the
     assert "-m t2s method-report" in rep and "--config-qlora configs/train/qlora_1gpu.yaml" in rep
 
 
+def test_the_full_fine_tune_probe_runs_after_the_report_on_the_kernel():
+    """D-19: after the report, so a probe failure cannot cost the LoRA-vs-QLoRA results; Kaggle's own Python."""
+    ln = next(ln for ln in _code().splitlines() if 'measured("full-fit"' in ln)
+    assert "{PY} -m t2s full-fit --config configs/train/fullfit_0p5b.yaml --data data/processed" in ln
+    assert "--out results/n41/full_fit.json" in ln and "VENV" not in ln
+
+
 def test_every_t2s_command_in_the_notebook_parses():
     parser = cli.build_parser()
     commands = re.findall(r"-m t2s ([^\"\n]+)", _code())
@@ -172,7 +187,7 @@ def test_every_t2s_command_in_the_notebook_parses():
         parser.parse_args(shlex.split(re.sub(r"\{([^}]*)\}", "X", cmd)))
     subs = {shlex.split(c)[0] for c in commands}
     assert {"prep", "train", "generate", "method-report", "bundle", "peft-check", "quant-check",
-            "vllm-smoke"} <= subs, subs
+            "vllm-smoke", "full-fit"} <= subs, subs
 
 
 def test_the_results_zip_is_n41_and_the_adapters_stay_out_of_it():

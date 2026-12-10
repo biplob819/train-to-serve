@@ -41,7 +41,8 @@ def _prereg(slots: dict | None) -> str:
 
 
 def _repo(r: Path, slots: dict | None = h.FILLED) -> Path:
-    for rel in ("configs/train/lora_1gpu.yaml", "configs/train/qlora_1gpu.yaml", "configs/task.yaml",
+    for rel in ("configs/train/lora_1gpu.yaml", "configs/train/qlora_1gpu.yaml", "configs/train/fullfit_0p5b.yaml",
+                "configs/task.yaml",
                 "docs/graph/catalog.tsv", "docs/compute-log.md", "harness/gates.tsv",
                 "results/data/gretel_manifest.json"):
         (r / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -86,6 +87,7 @@ def _results(tmp: Path, expect) -> Path:
         "quant": train.quantization_kwargs(cq), "versions": {"bitsandbytes": "0.50.2"}}))
     rep = methods.report(res, cl, cq, criteria=expect.criteria, target_loss=expect.target_loss)
     methods.write(res / "methods.json", rep)
+    (res / "full_fit.json").write_text(json.dumps(full_fit(expect)))
     session = {"provider": "kaggle", "tag": TAG, "commit": expect.tag_commit, "driver_cuda": 13.0, "gpus": GPUS,
                "cuda_visible_devices": "0", "cuda_device_order": "PCI_BUS_ID", "kernel_python": "3.13.16",
                "kernel_packages": {"torch": "2.11.0+cu130", "transformers": "5.20.2", "peft": "0.21.2",
@@ -93,13 +95,26 @@ def _results(tmp: Path, expect) -> Path:
                                    "torchao_removed": "0.10.0"},
                "vllm": "vllm==0.34.0", "cpu_count": 4, "cpu_affinity": [0, 1, 2, 3],
                "steps_min": {"setup": 4.0, "vllm-smoke": 3.4, "prep": 0.7, "train-lora": 62.0, "train-qlora": 80.0,
-                             "generate": 12.0, "report": 1.0},
+                             "generate": 12.0, "report": 1.0, "full-fit": 4.0},
                "prereg_sha256": expect.prereg_sha256, "failed_step": None, "error": None, "error_tail": None,
                "session_hours": 2.73, "finished_at": "2026-12-12T10:00:00Z"}
     (res / "session.json").write_text(json.dumps(session, indent=2))
     (res / "pip-freeze.txt").write_text("torch==2.11.0+cu130\nbitsandbytes==0.50.2\n")
     (res / "pip-freeze-vllm.txt").write_text("vllm==0.34.0\n")
     return res
+
+
+def full_fit(expect) -> dict:
+    """results/n41/full_fit.json as `t2s full-fit` writes it on a T4 (the probe config at the tag), fits."""
+    f = expect.cfg_fullfit
+    return {"ok": True, "problems": [], "fits": True, "oom_stage": None, "error": None, "simulated": False,
+            "cuda": True, "gpu_name": "Tesla T4", "device_total_mb": 14930.6, "model": f["model"]["name"],
+            "model_revision": f["model"]["revision"], "dtype": "float32", "params": 494_032_768,
+            "trainable_params": 494_032_768, "trainable_tensors": 290, "batch": 8, "seq_len_max": 512,
+            "batch_tokens": 4096, "peak_mem_alloc_mb_fwd_bwd": 6400.0, "peak_mem_alloc_mb_step": 10200.0,
+            "peak_mem_alloc_mb_at_oom": None, "peak_mem_reserved_mb": 11000.0, "optimizer": "adamw", "fused": True,
+            "lr": 0.0002, "optimizer_states": 290, "gradient_checkpointing": True, "fp16": True, "loss": 1.93,
+            "judged": False, "wall_s": 140.0, "versions": {"torch": "2.11.0+cu130"}}
 
 
 @pytest.fixture(scope="module")
@@ -146,6 +161,9 @@ def test_a_valid_zip_lands_in_results_n41(tmp_path, built):
     assert info["status"] == "full" and info["tag"] == TAG and info["tool"] == "t2s land --node N4.1"
     assert set(info["run_ids"]) == {"run-lora", "run-qlora"}
     assert "N4.1" in out.log_row and "T4" in out.log_row
+    assert "full fine-tune probe (Qwen/Qwen2.5-0.5B-Instruct): fits, peak 10200 MiB" in out.log_row
+    assert info["full_fit"] == {"fits": True, "oom_stage": None, "peak_mem_alloc_mb_step": 10200.0,
+                                "peak_mem_alloc_mb_fwd_bwd": 6400.0}
     assert any("tests/test_n41_methods_run.py" in c for c in out.next_commands)
     assert land_n41.format_outcome(out).startswith("PASS")
 
@@ -178,7 +196,7 @@ def test_bad_names_are_refused(tmp_path, built, name, needle):
 
 # Its own list (L-18): dropping a file from land_n41.REQUIRED_FILES cannot drop its test too.
 REQUIRED = ["session.json", "pip-freeze.txt", "pip-freeze-vllm.txt", "smoke.json", "quant_check.json", "gold.json",
-            "methods.json", "registry.sqlite", "eval/gpu_samples.jsonl",
+            "methods.json", "full_fit.json", "registry.sqlite", "eval/gpu_samples.jsonl",
             *(f"runs/{lab}/{f}" for lab in ("run-lora", "run-qlora")
               for f in ("train_summary.json", "train_metrics.jsonl", "gpu_samples.jsonl", "step_tokens.jsonl")),
             *(f"eval/{lab}/{f}" for lab in ("base", "run-lora", "run-qlora")
@@ -336,7 +354,7 @@ def test_the_steps_a_partial_run_may_have_failed_at_are_the_notebook_s():
     for step in land_n41.FAILABLE_STEPS:
         assert f'"{step}"' in code, step
     assert land_n41.FAILABLE_STEPS == ("setup", "vllm-smoke", "prep", "train-lora", "train-qlora", "generate",
-                                       "report", "package")
+                                       "report", "full-fit", "package")
 
 
 def test_a_prereg_edited_after_the_tag_is_refused(tmp_path, built):
@@ -362,6 +380,7 @@ def test_expectations_come_from_the_tag(repo):
     assert e.criteria == methods.parse_criteria(h.FILLED) and e.target_loss == 0.2125
     assert train.config_hash(e.cfg_qlora) == train.config_hash(train.load_config(h.CFG_QLORA))
     assert e.cfg_lora["method"] == "lora" and e.tag_commit == _git(repo, "rev-parse", TAG)
+    assert e.cfg_fullfit["method"] == "full" and e.cfg_fullfit["model"]["name"] == h.FULLFIT_MODEL
     assert e.n_eval == json.loads((ROOT / "results" / "data" / "gretel_manifest.json").read_text())["counts"]["eval"]
 
 
@@ -371,3 +390,75 @@ def test_the_cli_dispatches_by_node(tmp_path, built, repo, capsys):
     code = cli.main(["land", str(z), "--node", "N4.1", "--repo", str(repo)])
     out = capsys.readouterr().out
     assert code == 1 and "REFUSED" in out and "data_hash" in out, "the fixture's made-up data hash is not the tag's"
+
+
+# ---------- the full fine-tune memory-fit probe (D-18 OD-1 b, D-19) ----------
+
+@pytest.mark.parametrize("key, value, needle", [
+    ("ok", False, "full_fit.json ok"), ("problems", ["x"], "full_fit.json problems"),
+    ("simulated", True, "full_fit.json simulated"), ("cuda", False, "full_fit.json cuda"),
+    ("judged", True, "full_fit.json judged"), ("gpu_name", "Tesla P100-PCIE-16GB", "full_fit.json gpu_name"),
+    ("model", "Qwen/Qwen2.5-1.5B-Instruct", "full_fit.json model"),
+    ("model_revision", "0" * 40, "full_fit.json model_revision"), ("dtype", "float16", "full_fit.json dtype"),
+    ("batch", 4, "full_fit.json batch"), ("optimizer", "sgd", "full_fit.json optimizer"),
+    ("fused", False, "full_fit.json fused"), ("lr", 0.001, "full_fit.json lr"),
+    ("fits", None, "full_fit.json fits"), ("fits", "yes", "full_fit.json fits"),
+    ("peak_mem_alloc_mb_step", None, "full_fit.json peak_mem_alloc_mb_step"),
+    ("peak_mem_alloc_mb_fwd_bwd", 0.0, "full_fit.json peak_mem_alloc_mb_fwd_bwd"),
+    ("peak_mem_alloc_mb_fwd_bwd", 20000.0, "full_fit.json peak_mem_alloc_mb_fwd_bwd"),
+    ("optimizer_states", 12, "full_fit.json optimizer_states"),
+    ("trainable_params", 1000, "full_fit.json trainable_params"),
+    ("oom_stage", "forward", "full_fit.json oom_stage"),
+])
+def test_a_probe_report_that_is_not_this_probe_is_refused(tmp_path, built, key, value, needle):
+    root, expect = built
+    _edit(root / "full_fit.json", lambda d: d.update({key: value}))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith(needle) for p in out.problems), (key, out.problems)
+
+
+@pytest.mark.parametrize("key", ["fits", "oom_stage", "peak_mem_alloc_mb_step", "versions"])
+def test_each_probe_report_key_is_required(tmp_path, built, key):
+    root, expect = built
+    _edit(root / "full_fit.json", lambda d: d.pop(key))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith(f"full_fit.json has no {key}") for p in out.problems), out.problems
+
+
+def test_a_probe_that_ran_out_of_memory_lands_as_does_not_fit(tmp_path, built):
+    root, expect = built
+    _edit(root / "full_fit.json", lambda d: d.update(fits=False, oom_stage="optimizer step", error="CUDA out of memory",
+                                                    peak_mem_alloc_mb_step=None, peak_mem_alloc_mb_at_oom=14100.0,
+                                                    optimizer_states=0))
+    out, target = _land(tmp_path, root, expect)
+    assert out.landed and out.problems == [], out.problems
+    assert "full fine-tune probe (Qwen/Qwen2.5-0.5B-Instruct): does not fit (out of memory at optimizer step)" \
+        in out.log_row
+
+
+@pytest.mark.parametrize("edit, needle", [
+    ({"fits": False, "oom_stage": None, "error": "CUDA out of memory"}, "full_fit.json oom_stage"),
+    ({"fits": False, "oom_stage": "unpacking", "error": "CUDA out of memory"}, "full_fit.json oom_stage"),
+    ({"fits": False, "oom_stage": "backward", "error": ""}, "full_fit.json error"),
+])
+def test_a_does_not_fit_report_must_say_where(tmp_path, built, edit, needle):
+    root, expect = built
+    _edit(root / "full_fit.json", lambda d: d.update(edit))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith(needle) for p in out.problems), out.problems
+
+
+def test_a_run_that_failed_at_the_probe_lands_partial_with_the_method_report(tmp_path, built):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s.update(failed_step="full-fit", error="RuntimeError: cuDNN",
+                                                    error_tail=["cuDNN"]))
+    out, target = _land(tmp_path, root, expect, drop={"full_fit.json"})
+    assert out.landed and out.status == "partial", out.problems
+    assert (target / "results" / "n41" / "methods.json").is_file()
+
+
+def test_a_probe_report_from_a_run_that_failed_before_it_is_refused(tmp_path, built):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s.update(failed_step="report", error="x", error_tail=["x"]))
+    out, _ = _land(tmp_path, root, expect, drop={"methods.json", "gold.json"})
+    assert not out.landed and any(p.startswith("full_fit.json") for p in out.problems), out.problems

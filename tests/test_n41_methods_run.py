@@ -1,6 +1,6 @@
 """TS-04's contract proof: the measured Kaggle results in results/n41, landed by `t2s land --node N4.1`. It skips until
 they are committed. Then methods.json must follow from the committed run and eval files, under the configs and the
-prereg's Amendment 2, with a 4-bit base for QLoRA on a T4. A committed failed or partial run fails this test, naming
+prereg's Amendment 2, with a 4-bit base for QLoRA on a T4, and the probe's full_fit.json. A committed failed or partial run fails this test, naming
 the step (results are published either way, but TS-04 cannot go green on one)."""
 from __future__ import annotations
 
@@ -41,3 +41,12 @@ def test_measured_method_comparison_is_committed_with_memory_speed_and_quality_p
     log = (ROOT / "docs" / "compute-log.md").read_text()
     for label in methods.RUN_LABELS:
         assert runs[label]["run_id"] in log, "the compute-log row names the run ids"
+    # D-18 OD-1 (b), D-19: the full fine-tune memory-fit probe, a measured fits or does not fit, not judged.
+    fit = json.loads((RESULTS / "full_fit.json").read_text())
+    assert fit["ok"] is True and fit["simulated"] is False and fit["judged"] is False and "T4" in fit["gpu_name"]
+    assert fit["model"] == "Qwen/Qwen2.5-0.5B-Instruct" and isinstance(fit["fits"], bool)
+    if fit["fits"]:
+        assert fit["peak_mem_alloc_mb_step"] >= fit["peak_mem_alloc_mb_fwd_bwd"] > 0
+    else:
+        assert fit["oom_stage"] in ("load", "forward", "backward", "optimizer step")
+    assert landing["full_fit"]["fits"] is fit["fits"]
