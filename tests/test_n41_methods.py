@@ -81,6 +81,14 @@ def test_the_figures_follow_from_the_run_files(res, cfgs):
     assert v["speed_ratio"] < 1, "the fixture's QLoRA is slower (4.4 s a step against 3.65)"
 
 
+def test_the_speed_ratio_is_the_steady_rate_s_not_the_whole_run_s(res, cfgs):
+    _edit(res / "runs" / "run-qlora" / "train_summary.json", lambda s: s.__setitem__("t_probe_s", s["t_probe_s"] * 1.1))
+    rep = _report(res, cfgs)
+    lo, qo, v = rep["runs"]["run-lora"], rep["runs"]["run-qlora"], rep["qlora_vs_lora"]
+    assert v["speed_ratio"] == pytest.approx(qo["steady_tokens_per_s"] / lo["steady_tokens_per_s"])
+    assert v["speed_ratio"] != pytest.approx(v["whole_run_speed_ratio"], rel=1e-3)
+
+
 def test_the_quality_figures_follow_from_the_predictions(res, cfgs):
     rep = _report(res, cfgs)
     preds = {lab: h.rows(res / "eval" / lab / "predictions.jsonl") for lab in m.EVAL_LABELS}

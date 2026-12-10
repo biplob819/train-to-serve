@@ -223,7 +223,8 @@ def test_each_kernel_package_version_is_required(tmp_path, built, package):
     ("prereg_sha256", "0" * 64, "session prereg_sha256"), ("provider", "colab", "session provider"),
     ("cuda_visible_devices", "0,1", "session cuda_visible_devices"),
     ("cuda_device_order", "FASTEST_FIRST", "session cuda_device_order"),
-    ("gpus", ["Tesla P100, 1, 16280 MiB"], "session gpus"), ("gpus", [], "session gpus"),
+    ("gpus", ["Tesla P100-PCIE-16GB, 580.178.04, 16280 MiB"], "session gpus: not all T4s"),
+    ("gpus", [], "session gpus"),
     ("cpu_count", "1 vCPU", "session cpu_count"), ("session_hours", -1, "session_hours"),
 ])
 def test_a_session_that_is_not_this_run_is_refused(tmp_path, built, key, value, needle):
@@ -346,7 +347,7 @@ def test_a_prereg_edited_after_the_tag_is_refused(tmp_path, built):
 
 def test_a_tag_whose_prereg_has_no_amendment_2_is_refused(tmp_path_factory):
     r = _repo(tmp_path_factory.mktemp("none"), slots=None)
-    with pytest.raises(land_n41.Refused, match="Amendment 2"):
+    with pytest.raises(land_n41.Refused, match="Amendment 2: N4.1 LoRA vs QLoRA' section: no measured N4.1 run"):
         land_n41.expectations(r, TAG)
 
 

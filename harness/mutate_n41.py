@@ -188,8 +188,8 @@ def breaks() -> list[Break]:
         "not-comparable": '    if not comparable:\n        verdict = "not comparable"',
         "no-criteria": '    elif criteria is None:\n        verdict = "no criteria"',
         "target-none": '    if re.match(r"\\s*none\\b", value, re.IGNORECASE):\n        return None',
-        "parse-duplicate": "        if q[key] not in (None, False):",
     })
+    out += _offs(M, (G_T,), "M", {"parse-duplicate": "        if q[key] not in (None, False):"})
     # ---- the CLI calls the guards before anything loads (t2s.cli)
     add(_b("C-quant-check-guard", CLI, '    guards.check_amendment("n41", [cfg])\n', "", G_T))
     add(_b("C-method-report-guards", CLI, '    guards.check_amendment("n41", [cl, cq])\n    prepared = data.read_prepared('

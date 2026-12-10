@@ -97,8 +97,10 @@ def test_each_slot_left_owner_to_set_is_refused(tmp_path, label):
     ("Methods", "QLoRA only", h.CFG_LORA, "slot 'Methods'"),
     ("QLoRA recipe", "FP4, double quantization, fp16 compute", h.CFG_QLORA, "quant type nf4"),
     ("QLoRA recipe", "NF4, double quantization, fp32 compute", h.CFG_QLORA, "compute dtype float16"),
-    ("QLoRA recipe", "NF4, fp16 compute", h.CFG_QLORA, "double quantization"),
-    ("QLoRA recipe", "NF4, no double quantization, fp16 compute", h.CFG_QLORA, "double quantization"),
+    ("QLoRA recipe", "NF4, fp16 compute", h.CFG_QLORA, "does not say 'double quantization'"),
+    ("QLoRA recipe", "NF4, no double quantization, fp16 compute", h.CFG_QLORA, "does not say 'double quantization'"),
+    ("QLoRA recipe", "NF4, double quantization, fp16 compute, no prepare_model_for_kbit_training", h.CFG_QLORA,
+     "does not say 'prepare_model_for_kbit_training'"),
 ])
 def test_a_slot_that_disagrees_with_a_config_is_refused(tmp_path, label, value, cfg, needle):
     root = _root(tmp_path, h.amendment({**h.FILLED, label: value}))

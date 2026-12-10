@@ -1,6 +1,8 @@
-# CPU targets for N1.1; N2.1's and N3.1's GPU targets run on Kaggle through notebooks/kaggle/ (n21_lora_1gpu, n31_lora_2gpu).
+# CPU targets for N1.1; N2.1's, N3.1's and N4.1's GPU targets run on Kaggle through notebooks/kaggle/ (n21_lora_1gpu,
+# n31_lora_2gpu, n41_lora_vs_qlora).
 TEST = PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts=
-.PHONY: prep smoke test lint train-1gpu eval-1gpu score-1gpu land dist-check-2gpu train-2gpu scaling-2gpu land-n31
+.PHONY: prep smoke test lint train-1gpu eval-1gpu score-1gpu land dist-check-2gpu train-2gpu scaling-2gpu land-n31 \
+	quant-check-n41 train-lora-n41 train-qlora-n41 eval-n41 method-report-n41 land-n41
 prep:  ## download gretelai/synthetic_text_to_sql, filter, split, hash -> data/processed (network)
 	uv run python -m t2s prep --source hf --out data/processed
 smoke:  ## CPU smoke on the committed fixture -> tmp/smoke (no network)
@@ -29,3 +31,17 @@ scaling-2gpu:  ## N3.1: scaling.json from runs/run-2gpu and runs/run-1gpu (the 1
 land-n31:  ## N3.1: validate the Kaggle zip and land it in results/n31 (ZIP=path/to/n31_results.zip)
 	@test -n "$(ZIP)" || { echo "usage: make land-n31 ZIP=path/to/n31_results.zip"; exit 2; }
 	uv run python -m t2s land "$(ZIP)" --node N3.1
+N41 = --data data/processed --results results/n41 --registry results/n41/registry.sqlite
+quant-check-n41:  ## N4.1: the QLoRA config's 4-bit load and one training pass on the GPU (Kaggle; needs Amendment 2)
+	CUDA_VISIBLE_DEVICES=0 python -m t2s quant-check --config configs/train/qlora_1gpu.yaml --out results/n41/quant_check.json
+train-lora-n41:  ## N4.1: the LoRA side, N2.1's config under Amendment 2 (Kaggle)
+	CUDA_VISIBLE_DEVICES=0 python -m t2s train --config configs/train/lora_1gpu.yaml --prereg n41 $(N41) --label run-lora --out tmp/n41/run-lora
+train-qlora-n41:  ## N4.1: the QLoRA run, base in 4-bit (Kaggle)
+	CUDA_VISIBLE_DEVICES=0 python -m t2s train --config configs/train/qlora_1gpu.yaml $(N41) --label run-qlora --out tmp/n41/run-qlora
+eval-n41:  ## N4.1: three passes in one vLLM engine on the fp16 base
+	CUDA_VISIBLE_DEVICES=0 python -m t2s generate --config configs/train/lora_1gpu.yaml --prereg n41 --data data/processed --results results/n41 --engine vllm --pass base --pass run-lora=tmp/n41/run-lora/adapter --pass run-qlora=tmp/n41/run-qlora/adapter
+method-report-n41:  ## N4.1: score the three passes and write results/n41/methods.json (CPU)
+	python -m t2s method-report --config-lora configs/train/lora_1gpu.yaml --config-qlora configs/train/qlora_1gpu.yaml $(N41)
+land-n41:  ## N4.1: validate the Kaggle zip and land it in results/n41 (ZIP=path/to/n41_results.zip)
+	@test -n "$(ZIP)" || { echo "usage: make land-n41 ZIP=path/to/n41_results.zip"; exit 2; }
+	uv run python -m t2s land "$(ZIP)" --node N4.1

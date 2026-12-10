@@ -220,3 +220,24 @@ def test_every_step_goes_through_measured(step):
         assert 'measured("setup", setup)' in code
     else:
         assert re.search(rf'measured\("{step}", f"', code), step
+
+
+@pytest.mark.parametrize("stale", ["repo", "work", "results-zip", "adapters-zip"])
+def test_setup_refuses_an_earlier_session_s_files_and_writes_over_none_of_them(tmp_path, stale, capsys):
+    mod = _helpers(tmp_path)
+    if stale == "repo":
+        (Path(mod.REPO) / "results" / "n41").mkdir(parents=True)
+        (Path(mod.REPO) / "results" / "n41" / "session.json").write_text('{"old": true}')
+    elif stale == "work":
+        (Path(mod.WORK) / "run-lora").mkdir(parents=True)
+    else:
+        (Path(mod.OUTDIR) / f"n41_{stale.split('-')[0]}.zip").write_bytes(b"old")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file() and not p.name.startswith("nb_helpers")}
+    cell = next(src for src, kind in _cells() if kind == "code" and "def setup(" in src)
+    exec(compile(cell, "setup-cell", "exec"), vars(mod))  # noqa: S102 - our own cell; it refuses before any command
+    assert mod.FAILED["step"] == "setup" and mod.FAILED.get("stale") is True
+    for src in [src for src, kind in _cells() if kind == "code"][-2:]:
+        exec(compile(src, "tail-cell", "exec"), vars(mod))  # noqa: S102 - the session and package cells, then banner
+    after = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file() and not p.name.startswith("nb_helpers")}
+    assert after == before
+    assert "earlier session" in capsys.readouterr().out

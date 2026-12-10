@@ -79,7 +79,7 @@ def test_a_qlora_config_missing_any_quant_key_is_refused(tmp_path, key):
     ({"method": "qlora", "quant": {**QUANT, "bnb_4bit_use_double_quant": "yes", "prepare_kbit_training": True}},
      "double_quant"),
     ({"method": "qlora", "quant": {**QUANT, "prepare_kbit_training": "yes"}}, "prepare_kbit_training"),
-    ({"method": "full"}, "method"),
+    ({"method": "full"}, "a full fine-tune is not built"),
 ])
 def test_bad_method_or_quant_blocks_are_refused(tmp_path, over, match):
     with pytest.raises((ValueError, TypeError)) as e:
