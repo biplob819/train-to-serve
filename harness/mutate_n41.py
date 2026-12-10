@@ -38,7 +38,7 @@ METHOD_KEYS = ["method", "quant", "prereg_amendment", "train.time_budget_s"]
 ENGINE_KEYS = ["engine_version", "engine_args", "sampling"]
 SESSION_KEYS = ["provider", "tag", "commit", "prereg_sha256", "failed_step", "error", "gpus", "driver_cuda",
                 "cuda_visible_devices", "cuda_device_order", "kernel_python", "kernel_packages", "vllm", "cpu_count",
-                "steps_min", "session_hours", "finished_at"]
+                "steps_min", "full_fit_error", "session_hours", "finished_at"]
 KERNEL_PACKAGES = ["torch", "transformers", "peft", "accelerate", "bitsandbytes", "torchao_removed"]
 
 
@@ -224,10 +224,10 @@ def breaks() -> list[Break]:
            L_T))
     add(_b("L-n31-run-called", L, "lambda lab=lab, ts=ts: n31._run_problems(lab, ts, cfgs[lab], expect)",
            "lambda lab=lab, ts=ts: []", L_T))
-    add(_b("L-later-step", L, "        rep.problems += n31.later_files_problems(root, failed_at, FAILABLE_STEPS, "
-                              "written_by)", "        pass", L_T))
+    add(_b("L-later-step", L, "        rep.problems += n31.later_files_problems(\n", "        rep.problems += [] or (\n",
+           L_T))
     add(_b("L-by-smoke", L, '"smoke.json": "vllm-smoke", ', "", L_T))
-    add(_b("L-by-registry", L, '"registry.sqlite": "train-lora",', "", L_T))
+    add(_b("L-by-registry", L, '"registry.sqlite": "train-qlora",', "", L_T))
     add(_b("L-by-methods", L, ', "methods.json": "report",', ",", L_T))
     add(_b("L-by-predictions", L, '"predictions.jsonl": "report"', '"predictions.jsonl": "generate"', L_T))
     add(_b("L-run-step", L, 'RUN_STEP = {LORA: "train-lora", QLORA: "train-qlora"}',
@@ -266,6 +266,15 @@ def breaks() -> list[Break]:
                           ("full-fit-config", "-m t2s full-fit --config configs/train/fullfit_0p5b.yaml",
                            "-m t2s full-fit --config configs/train/lora_1gpu.yaml"),
                           ("budget-full-fit", r'\"full-fit\": 15', r'\"full-fit\": 30'),
+                          ("qlora-first", r'\"prep\": 15, \"train-qlora\": 190, \"train-lora\": 160,',
+                           r'\"prep\": 15, \"train-lora\": 160, \"train-qlora\": 190,'),
+                          ("after-failure-used", 'measured_after_failure(\\"full-fit\\",', 'measured(\\"full-fit\\",'),
+                          ("after-failure-needs", r'NEEDS_DATA = (\"setup\", \"vllm-smoke\", \"prep\")',
+                           r'NEEDS_DATA = (\"setup\", \"vllm-smoke\", \"prep\", \"generate\")'),
+                          ("after-failure-skip", r'FAILED[\"step\"] in NEEDS_DATA:', r'FAILED[\"step\"] is not None:'),
+                          ("after-failure-error", 'FULL_FIT_ERROR = f\\"{type(exc).__name__}: {exc}\\"[:2000]',
+                           'FULL_FIT_ERROR = None'),
+                          ("session-full-fit-error", r'\"full_fit_error\": FULL_FIT_ERROR,', r'\"full_fit_error\": None,'),
                           ("omp-one", r'OMP_NUM_THREADS\"] = \"1\"', r'OMP_NUM_THREADS\"] = \"4\"'),
                           ("bnb-no-deps", r'-m pip install -q --no-deps \"{BNB_SPEC}\"', r'-m pip install -q \"{BNB_SPEC}\"'),
                           ("quant-check", "-m t2s quant-check --config configs/train/qlora_1gpu.yaml --out "
@@ -323,7 +332,11 @@ def _fullfit_breaks() -> list[Break]:
             ("stage-backward", '        stage = "backward"\n', ""),
             ("stage-step", '        stage = "optimizer step"\n', ""),
             ("step-runs", "        _step(opt)\n", ""),
-            ("fits-problems", '        rep["fits"] = None if rep["problems"] else True', '        rep["fits"] = True'),
+            ("fits-problems", '        rep["step_fits"] = rep["fits"] = None if rep["problems"] else True',
+             '        rep["step_fits"] = rep["fits"] = True'),
+            ("fwd-bwd-fits", '        rep["fwd_bwd_fits"] = True\n', ""),
+            ("oom-fwd-bwd", '"fwd_bwd_fits": stage == "optimizer step"', '"fwd_bwd_fits": False'),
+            ("oom-step-fits", '"fits": False, "step_fits": False,', '"fits": False, "step_fits": None,'),
             ("ok", '    rep["ok"] = not rep["problems"]\n    rep["wall_s"]', '    rep["ok"] = True\n    rep["wall_s"]'),
             ("judged", '"judged": False,', '"judged": None,')):
         add(_b(f"FF-{key}", FF, old, new, FF_T))
@@ -347,8 +360,32 @@ def _fullfit_breaks() -> list[Break]:
     fs = _span(L, "FAILABLE_STEPS = (", ")")
     add(_b("L-ff-failable", L, fs, _without(fs, "full-fit"), L_T))
     add(_b("L-ff-written-by", L, ', "full_fit.json": "full-fit"}', "}", L_T))
-    add(_b("L-ff-checked", L, ',\n                             ("full_fit.json", "full-fit", _full_fit_problems))', ")",
-           L_T))
+    add(_b("L-ff-checked", L, "            _guard(rep.problems, rel, lambda: _full_fit_problems(docs.get(rel), expect))",
+           "            pass", L_T))
+    add(_b("L-ff-called", L, '    _full_fit_landing(rep, docs, have, full, failed_at, passed("full-fit"),',
+           '    (lambda *a: None)(rep, docs, have, full, failed_at, passed("full-fit"),', L_T))
+    # review minor 4: the probe after a later failure
+    fa = _span(L, "FULL_FIT_AFTER = (", ")")
+    for k in ("train-qlora", "train-lora", "generate", "report"):
+        add(_b(f"L-ff-after-{k}", L, fa, _without(fa, k), L_T))
+    add(_b("L-ff-after-later", L, 'lambda rel: None if rel == "full_fit.json" and failed_at in FULL_FIT_AFTER else written_by(rel))',
+           "written_by)", L_T))
+    add(_b("L-ff-after-error-note", L, "    if after and error is not None:\n        rep.notes.append(",
+           "    if False:\n        rep.notes.append(", L_T))
+    add(_b("L-ff-after-checked", L, "        if (passed or after) and error is None:", "        if passed and error is None:", L_T))
+    add(_b("L-ff-after-missing", L, "    elif after and error is None:\n        rep.problems.append(f\"missing {rel}: the probe runs",
+           "    elif False:\n        rep.problems.append(f\"missing {rel}: the probe runs", L_T))
+    add(_b("L-ff-session-error", L, '    if ffe is not None and (not isinstance(ffe, str) or s.get("failed_step") not in FULL_FIT_AFTER):',
+           "    if False:", L_T))
+    # D-20: the two answers
+    out += _offs(L, (L_T,), "L-ff-two", {
+        "fwd-bool": "    if not isinstance(fb_fits, bool):",
+        "step-is-fits": "    if st_fits is not fits:",
+        "fwd-consistent": "        if fb_fits is not want_fb:",
+    })
+    add(_b("L-ff-two-want", L, 'want_fb = True if fits else d.get("oom_stage") == "optimizer step"', "want_fb = True", L_T))
+    add(_b("L-ff-two-facts", L, '("fits", "fwd_bwd_fits", "step_fits", "oom_stage",', '("fits", "oom_stage",', L_T))
+    add(_b("L-ff-two-reached", L, 'fit.get("fwd_bwd_fits") is True)', "True)", L_T))
     add(_b("L-ff-keys", L, '    p = [f"{w} has no {k}" for k in fullfit.REPORT_KEYS if k not in d]', "    p = []", L_T))
     lines = {
         "a": '    for key, want in (("ok", True), ("problems", []), ("simulated", False), ("cuda", True), ("judged", False),',
@@ -373,7 +410,7 @@ def _fullfit_breaks() -> list[Break]:
     })
     add(_b("L-ff-gpu", L, '    if "gpu_name" in d and not (', "    if False and not (", L_T))
     add(_b("L-ff-trainable", L, '    if "trainable_params" in d and not (', "    if False and not (", L_T))
-    add(_b("L-ff-row", L, "        what += f\"; full fine-tune probe ({facts['full_fit_model']}): {verdict}, not judged\"",
+    add(_b("L-ff-row", L, "        what += f\"; {full_fit_lines(facts['full_fit'], facts['full_fit_model'])}\"",
            "        pass", L_T))
     return out
 

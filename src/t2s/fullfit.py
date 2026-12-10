@@ -3,7 +3,9 @@
 `t2s full-fit` loads the probe config's model for full training (fp32 weights, every weight trainable, the train
 block's gradient checkpointing), takes the longest training micro-batch (the memory probe's choice), and runs one
 forward pass in fp16 autocast, one backward pass and one AdamW step, so the optimizer's two states per weight are
-allocated as at a real first step. It **fits** when all three finish without a CUDA out-of-memory error. An
+allocated as at a real first step. Two answers (the owner's D-20): `fwd_bwd_fits`, forward and backward finished
+without a CUDA out-of-memory error, and `step_fits`, the first optimizer step did too (false when it was never
+reached); `fits` is `step_fits`. An
 out-of-memory error at any stage is a result (`fits: false`, with the stage), not a failure; any other error raises.
 Reported, not judged. Nothing is saved; the model is discarded.
 
@@ -24,7 +26,7 @@ from t2s import train
 STAGES = ("load", "forward", "backward", "optimizer step")
 FULL_KEYS = ("optimizer", "fused")
 OPTIMIZERS = ("adamw",)
-REPORT_KEYS = ("ok", "problems", "fits", "oom_stage", "error", "simulated", "cuda", "gpu_name", "device_total_mb",
+REPORT_KEYS = ("ok", "problems", "fits", "fwd_bwd_fits", "step_fits", "oom_stage", "error", "simulated", "cuda", "gpu_name", "device_total_mb",
                "model", "model_revision", "dtype", "params", "trainable_params", "trainable_tensors", "batch",
                "seq_len_max", "batch_tokens", "peak_mem_alloc_mb_fwd_bwd", "peak_mem_alloc_mb_step",
                "peak_mem_alloc_mb_at_oom", "peak_mem_reserved_mb", "optimizer", "fused", "lr", "optimizer_states",
@@ -145,6 +147,7 @@ def probe(cfg: dict, prepared) -> dict:
         stage = "backward"
         _backward(loss)
         rep["peak_mem_alloc_mb_fwd_bwd"] = peak()
+        rep["fwd_bwd_fits"] = True
         stage = "optimizer step"
         opt = _optimizer(params, cfg)
         _step(opt)
@@ -153,10 +156,10 @@ def probe(cfg: dict, prepared) -> dict:
         if rep["optimizer_states"] != rep["trainable_tensors"]:
             rep["problems"].append(f"the optimizer state is allocated for {rep['optimizer_states']} of "
                                    f"{rep['trainable_tensors']} weights after the step")
-        rep["fits"] = None if rep["problems"] else True
+        rep["step_fits"] = rep["fits"] = None if rep["problems"] else True
     except torch.cuda.OutOfMemoryError as exc:
-        rep.update({"fits": False, "oom_stage": stage, "error": str(exc)[:ERROR_CHARS],
-                    "peak_mem_alloc_mb_at_oom": peak()})
+        rep.update({"fits": False, "step_fits": False, "fwd_bwd_fits": stage == "optimizer step", "oom_stage": stage,
+                    "error": str(exc)[:ERROR_CHARS], "peak_mem_alloc_mb_at_oom": peak()})
     finally:
         if cuda:
             rep["peak_mem_reserved_mb"] = _mb(torch.cuda.max_memory_reserved())

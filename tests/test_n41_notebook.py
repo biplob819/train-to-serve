@@ -10,8 +10,8 @@ import ast
 import hashlib
 import importlib.util
 import json
-import re
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -236,6 +236,9 @@ def test_every_step_goes_through_measured(step):
     code = _code()
     if step == "setup":
         assert 'measured("setup", setup)' in code
+    elif step == "full-fit":  # review minor 4: measured() unless an earlier step it does not need failed
+        assert re.search(r'measured_after_failure\("full-fit", f"', code)
+        assert "    if FAILED is None:\n        return measured(step, what, cwd)" in _helper_src(NB)
     else:
         assert re.search(rf'measured\("{step}", f"', code), step
 

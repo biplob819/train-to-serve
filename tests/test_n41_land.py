@@ -318,8 +318,8 @@ def test_a_failed_step_lands_partial_with_only_earlier_files(tmp_path, built):
     _edit(root / "session.json", lambda s: s.update(failed_step="train-lora", error="BudgetExceeded: slow",
                                                     error_tail=["slow"]))
     drop = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
-            if p.relative_to(root).as_posix().startswith(("runs/run-lora/", "eval/"))} | {"methods.json", "gold.json",
-                                                                                         "full_fit.json"}
+            if p.relative_to(root).as_posix().startswith(("runs/run-lora/", "eval/"))} | {"methods.json", "gold.json"}
+    # full_fit.json stays: the probe runs after a failure at train-lora (review minor 4)
     out, target = _land(tmp_path, root, expect, drop=drop)
     assert out.landed and out.status == "partial", out.problems
     assert json.loads((target / "results" / "n41" / "LANDING.json").read_text())["status"] == "partial"
@@ -482,8 +482,9 @@ def test_a_run_that_failed_at_the_probe_lands_partial_with_the_method_report(tmp
 
 
 def test_a_probe_report_from_a_run_that_failed_before_it_is_refused(tmp_path, built):
+    """vllm-smoke failed, so prep was skipped and the probe (which needs prep's data) cannot have run."""
     root, expect = built
-    _edit(root / "session.json", lambda s: s.update(failed_step="report", error="x", error_tail=["x"]))
+    _edit(root / "session.json", lambda s: s.update(failed_step="vllm-smoke", error="x", error_tail=["x"]))
     out, _ = _land(tmp_path, root, expect, drop={"methods.json", "gold.json"})
     assert not out.landed and any(p.startswith("full_fit.json") for p in out.problems), out.problems
 

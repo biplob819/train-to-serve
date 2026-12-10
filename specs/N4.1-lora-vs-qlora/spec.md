@@ -80,8 +80,8 @@ One saved Kaggle version on GPU T4 x2, one GPU used. Expected times come from N2
 | setup (clone, t2s, torchao removal, bitsandbytes, peft-check, quant-check on the T4, vLLM venv) | 25 | 3-5 (N2.1: 2.35 without bitsandbytes) |
 | vllm-smoke | 25 | 3-4 (N2.1: 3.36) |
 | prep | 15 | 1 (N2.1: 0.67) |
+| train-qlora (first: pre-run review minor 3) | 190 (in-run guard at 150 min of training) | 70-100 (1.1x-1.6x LoRA's, a guess) |
 | train-lora (N2.1's config, `--prereg n41`) | 160 (in-run guard at 120 min of training) | 62 (N2.1: 62.0; N3.1: 61.7) |
-| train-qlora | 190 (in-run guard at 150 min of training) | 70-100 (1.1x-1.6x LoRA's, a guess) |
 | generate (base, run-lora, run-qlora on one vLLM engine) | 60 | 10-14 (N2.1: 16.6 for four passes) |
 | report (score three passes, methods.json) | 20 | 1 (N2.1's score step: 0.63) |
 | full-fit (the OD-1 b probe: Qwen2.5-0.5B download of about 1 GB, fp32 load, tokenizing the training split for the longest micro-batch, one forward, backward and AdamW step) | 15 | 3-6 (an estimate; nothing like it has run here) |
@@ -90,6 +90,8 @@ One saved Kaggle version on GPU T4 x2, one GPU used. Expected times come from N2
 
 - **Worst case: 8.58 h.** That is the sum of the step budgets, reached only if every step runs right up to its kill. Each step's kill, the in-run guards and the skip-after-failure rule keep a session under it. The in-run guard projects the run at step 25 and stops a slow one within minutes, so a slow run does not reach its budget. A realistic bad case is QLoRA near its guard: 150 min of training plus load. With every other step as expected, that is about 4.7 h.
 - **The QLoRA guard is 150 min of training** (`time_budget_s: 9000`), not LoRA's 120. That allows QLoRA up to 2.46x LoRA's measured 3,650 s, so a slow QLoRA is measured, not cut off (a slow result is a finding, Tech Spec §9). The step budget is 190 min: 40 min over the guard, as for every training step (L-16). The guard is the one key outside the method that the two configs may differ in, and it changes no training.
+- **Step order (pre-run review minor 3):** QLoRA trains before LoRA, so a QLoRA-only failure in the Trainer path (which quant-check does not run) shows in its first minutes rather than after LoRA's 62. This was the smaller safe change of the two offered (the other was two real Trainer steps with a checkpoint save in quant-check, new GPU-only code). The comparability rules are unchanged; the order is not a key either run records. A limit to state: LoRA now runs second on a GPU that has been busy for over an hour (N2.1's run-a, run first, is the cross-check).
+- **The probe after a failure (review minor 4):** full-fit needs only setup and prep, so it still runs after a failure at train-qlora, train-lora, generate or report; a failure at setup, vllm-smoke (prep is then skipped) or prep skips it. Its own error after an earlier failure goes to session.json's `full_fit_error`, and the session's `failed_step` stays the first failure.
 - **Device-hours** (one GPU): about 1.0 for LoRA, 1.2-1.7 for QLoRA and under 0.1 for the probe.
 - **Changes by option** (as estimated before the answers; OD-1 b is now in the table above):
   - OD-1 (b) full fine-tune memory probe: +5-10 min expected, +15 min cap.
