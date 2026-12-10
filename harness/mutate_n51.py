@@ -224,14 +224,17 @@ def _adapters() -> list[Break]:
         "targets": '    if sorted(c.get("target_modules") or []) != sorted(spec["targets"]):',
         "exists": "    if out.exists() and (not out.is_dir() or any(out.iterdir())):",
         "not-found": "        if not found:",
-        "ambiguous": "        if len(found) > 1:",
         "sha": '            if got != spec["sha256"]:',
     })
     for key, old, new in (
             ("follow-links", "os.walk(search, followlinks=False)", "os.walk(search, followlinks=True)"),
             ("link-dirs", "        dirnames[:] = sorted(d for d in dirnames if not os.path.islink(os.path.join(dirpath, d)))",
              "        dirnames[:] = sorted(dirnames)"),
-            ("removed", "            shutil.rmtree(dest, ignore_errors=True)\n            continue", "            continue"),
+            ("removed", "            tried += [f\"{lab}: {x} ({src})\" for x in p]\n            shutil.rmtree(dest, ignore_errors=True)\n",
+             "            tried += [f\"{lab}: {x} ({src})\" for x in p]\n"),
+            ("zip-first", 'key=lambda kp: (kp[0] != "zip", str(kp[1])))', 'key=lambda kp: (kp[0] == "zip", str(kp[1])))'),
+            ("first-passing", "                kept = (kind, src, got)\n                break\n", "                kept = (kind, src, got)\n"),
+            ("none-kept", "        if kept is None:\n            problems += tried", "        if kept is None:\n            pass"),
             ("ok", '"ok": not problems and len(adapters) == len(spec_by_label)', '"ok": True'),
             ("required", "                if f not in members:", "                if False:")):
         add(_b(f"A-{key}", A, old, new, A_T))

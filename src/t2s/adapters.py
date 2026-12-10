@@ -3,7 +3,8 @@
 The adapters are weights and never go into git. On Kaggle they reach the N5.1 notebook as the earlier kernels' saved
 output attached as input data (or a private dataset of the same zips; spec.md OD-5). `fetch` looks under the search
 folder for each candidate's adapter, by its path inside its node's zip (`run-a/adapter/` in n21_adapters.zip, and so
-on) or already unpacked, takes only adapter_model.safetensors, adapter_config.json and README.md, and keeps an
+on) or already unpacked (the N2.1 and N3.1 kernels saved the folders next to the zip: each copy is checked, zips
+first, and the first with the committed sha256 is kept), takes only adapter_model.safetensors, adapter_config.json and README.md, and keeps an
 adapter only when the sha256 of its adapter_model.safetensors is its committed train summary's and adapter_config.json
 names the base model, the rank and the target modules of the run's config. Zips are read under land.py's member
 rules (no links, no encrypted or oversize members, no duplicates); only the three exact member names are read, and
@@ -157,26 +158,32 @@ def fetch(spec_by_label: dict[str, dict], search: Path, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     problems, adapters = [], {}
     for lab, spec in spec_by_label.items():
-        found = _sources(search, spec)
+        # The earlier kernels saved their adapter folders next to the zip, so one adapter can be found more than
+        # once: each copy is checked, zips first, and the first with the committed sha256 is kept.
+        found = sorted(_sources(search, spec), key=lambda kp: (kp[0] != "zip", str(kp[1])))
         if not found:
             problems.append(f"{lab}: not found under {search} (neither {spec['zip']} nor {spec['inner']}/)")
             continue
-        if len(found) > 1:
-            problems.append(f"{lab}: found {len(found)} copies ({', '.join(str(p) for _, p in found)}): ambiguous")
-            continue
-        kind, src = found[0]
         dest = out / lab
-        p = _copy_out(kind, src, spec, dest)
-        if not p:
-            got = _sha256(dest / "adapter_model.safetensors")
-            if got != spec["sha256"]:
-                p.append(f"adapter_model.safetensors sha256 {got} is not the committed {spec['sha256']}")
-            p += _config_problems(dest, spec)
-        if p:
-            problems += [f"{lab}: {x}" for x in p]
+        kept, tried = None, []
+        for kind, src in found:
+            p = _copy_out(kind, src, spec, dest)
+            if not p:
+                got = _sha256(dest / "adapter_model.safetensors")
+                if got != spec["sha256"]:
+                    p.append(f"adapter_model.safetensors sha256 {got} is not the committed {spec['sha256']}")
+                p += _config_problems(dest, spec)
+            if not p:
+                kept = (kind, src, got)
+                break
+            tried += [f"{lab}: {x} ({src})" for x in p]
             shutil.rmtree(dest, ignore_errors=True)
+        if kept is None:
+            problems += tried
             continue
+        kind, src, got = kept
         adapters[lab] = {"sha256": got, "expected_sha256": spec["sha256"], "source": str(src), "kind": kind,
-                         "bytes": (dest / "adapter_model.safetensors").stat().st_size, "node": spec.get("node")}
+                         "bytes": (dest / "adapter_model.safetensors").stat().st_size, "node": spec.get("node"),
+                         "also_found": [str(p) for _, p in found if p != src]}
     return {"ok": not problems and len(adapters) == len(spec_by_label), "problems": problems, "adapters": adapters,
             "search": str(search)}

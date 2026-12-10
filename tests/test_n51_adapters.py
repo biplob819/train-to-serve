@@ -95,11 +95,40 @@ def test_a_missing_adapter_is_refused(tmp_path):
     assert rep["ok"] is False and any(p.startswith("run-2gpu: not found") for p in rep["problems"])
 
 
-def test_two_copies_of_one_zip_are_ambiguous_and_refused(tmp_path):
+def _unpacked(base: Path, label: str, weights: bytes) -> None:
+    for name, data in _files(label, weights).items():
+        (base / name).parent.mkdir(parents=True, exist_ok=True)
+        (base / name).write_bytes(data)
+
+
+def test_a_kernel_output_with_the_zip_and_the_unpacked_adapter_is_taken_once(tmp_path):
+    """The N2.1 and N3.1 kernels saved their adapter folders (WORK) next to the zip: two copies of the same bytes."""
     inp = _kaggle_input(tmp_path)
-    _zip(inp / "elsewhere" / "n41_adapters.zip", _files("run-qlora", W["run-qlora"]))
+    _unpacked(inp / "train-to-serve-n31-lora-2gpu" / "n31", "run-2gpu", W["run-2gpu"])
     rep = adapters.fetch(SPECS, inp, tmp_path / "out")
-    assert any(p.startswith("run-qlora: found 2") for p in rep["problems"])
+    assert rep["ok"] is True, rep["problems"]
+    a = rep["adapters"]["run-2gpu"]
+    assert a["kind"] == "zip" and len(a["also_found"]) == 1 and a["also_found"][0].endswith("run-2gpu/adapter")
+
+
+def test_of_two_copies_only_the_one_with_the_committed_sha256_is_taken(tmp_path):
+    inp = _kaggle_input(tmp_path)
+    (inp / "train-to-serve-n41-lora-vs-qlora" / "n41_adapters.zip").unlink()
+    _zip(inp / "a" / "n41_adapters.zip", _files("run-qlora", b"not the committed adapter"))
+    _unpacked(inp / "b", "run-qlora", W["run-qlora"])
+    rep = adapters.fetch(SPECS, inp, tmp_path / "out")
+    assert rep["ok"] is True, rep["problems"]
+    assert rep["adapters"]["run-qlora"]["kind"] == "dir"
+    assert (tmp_path / "out" / "run-qlora" / "adapter_model.safetensors").read_bytes() == W["run-qlora"]
+
+
+def test_when_no_copy_has_the_committed_sha256_every_copy_is_reported(tmp_path):
+    inp = _kaggle_input(tmp_path)
+    _unpacked(inp / "b", "run-qlora", b"also wrong")
+    specs = {"run-qlora": {**SPECS["run-qlora"], "sha256": "0" * 64}}
+    rep = adapters.fetch(specs, inp, tmp_path / "out")
+    assert rep["ok"] is False and sum(p.startswith("run-qlora:") and "sha256" in p for p in rep["problems"]) == 2
+    assert not (tmp_path / "out" / "run-qlora").exists()
 
 
 @pytest.mark.parametrize(("change", "match"), [({"r": 8}, "rank"), ({"model": "Qwen/Other"}, "base model"),
