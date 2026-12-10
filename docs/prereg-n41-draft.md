@@ -7,7 +7,7 @@ When the owner answers, the section below (with every `OWNER TO SET` replaced) g
 How the guard reads the slots (src/t2s/guards.py, src/t2s/methods.py):
 - **Model**, **Global batch** and **Steps** must agree with every config of the run (the model name; the first number).
 - **Methods** must name each config's method (`LoRA`, `QLoRA`).
-- **QLoRA recipe** must name the QLoRA config's quant type (`NF4` or `FP4`), its compute dtype (`fp16`) and its double quantization (`double quantization`, or `no double quantization`).
+- **QLoRA recipe** must name the QLoRA config's quant type (`NF4` or `FP4`), its compute dtype (`fp16`), its double quantization (`double quantization`, or `no double quantization`) and peft's k-bit preparation (`prepare_model_for_kbit_training`, or `no prepare_model_for_kbit_training`).
 - Each criterion slot takes one of these forms, or the guard refuses:
   - **Memory criterion**: `reported, not judged`, or `QLoRA peak allocated memory at most N% of LoRA's`
   - **Speed criterion**: `reported, not judged`, or `QLoRA steady tokens/s at least N% of LoRA's`

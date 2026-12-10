@@ -141,18 +141,21 @@ def _flat(d: dict, prefix: str = "") -> dict:
     return out
 
 
-def comparable_problems(one: dict, two: dict) -> list[str]:
-    """A 1-GPU and a multi-GPU config describe the same training only if they differ in DIST_KEYS alone and keep the
-    same global batch."""
+def comparable_problems(one: dict, two: dict, allowed: tuple[str, ...] = DIST_KEYS,
+                        names: tuple[str, str] | None = None) -> list[str]:
+    """Two configs describe the same training only if they differ in `allowed` alone (dotted paths) and keep the same
+    global batch. N3.1: a 1-GPU and a multi-GPU config, DIST_KEYS. N4.1: LoRA and QLoRA, `methods.METHOD_KEYS`,
+    with `names` for the two sides in the messages."""
     a, b = _flat(one), _flat(two)
-    allowed = tuple(DIST_KEYS)
+    allowed = tuple(allowed)
+    first, second = names if names else ("on 1 GPU", f"on {two.get('gpus')}")
     problems = []
     for key in sorted(set(a) | set(b)):
         if any(key == k or key.startswith(k + ".") for k in allowed):
             continue
         if a.get(key, "<absent>") != b.get(key, "<absent>"):
-            problems.append(f"{key}: {a.get(key, '<absent>')!r} on 1 GPU, {b.get(key, '<absent>')!r} on "
-                            f"{two.get('gpus')} (only {', '.join(allowed)} may differ)")
+            problems.append(f"{key}: {a.get(key, '<absent>')!r} {first}, {b.get(key, '<absent>')!r} "
+                            f"{second} (only {', '.join(allowed)} may differ)")
     if global_batch(one) != global_batch(two):
         problems.append(f"global batch {global_batch(one)} on {one['gpus']} GPU(s), {global_batch(two)} on "
                         f"{two['gpus']}: micro-batch x accumulation x GPUs must be the same")

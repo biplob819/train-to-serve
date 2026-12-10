@@ -1,6 +1,6 @@
 """LoRA training with the HF Trainer; metrics stream into the run registry.
 
-Method `lora`, 1 device. The smoke config (`model.kind: tiny`) builds a tiny, randomly initialised Qwen2-architecture
+Methods `lora` and, N4.1, `qlora` (the same LoRA on a base loaded in 4-bit by bitsandbytes, 1 GPU only), 1 device. The smoke config (`model.kind: tiny`) builds a tiny, randomly initialised Qwen2-architecture
 causal LM and a byte tokenizer locally, so the CPU smoke needs no download. `model.kind: hf` loads a Hub model at a
 pinned revision (N2.1: Qwen2.5-1.5B-Instruct on a T4) with its dtype and attention implementation set explicitly.
 
@@ -30,6 +30,12 @@ from t2s.registry import AdapterRecord, Registry, RunRecord
 
 ROOT = Path(__file__).resolve().parents[2]
 IGNORE = -100
+METHODS = ("lora", "qlora")  # N4.1: a full fine-tune is not built (spec.md, OD-1)
+# N4.1: the BitsAndBytesConfig arguments, every one explicit in the config (L-9), and peft's k-bit preparation.
+QUANT_BNB_KEYS = ("load_in_4bit", "bnb_4bit_quant_type", "bnb_4bit_use_double_quant", "bnb_4bit_compute_dtype")
+QUANT_KEYS = (*QUANT_BNB_KEYS, "prepare_kbit_training")
+QUANT_TYPES = ("nf4", "fp4")
+COMPUTE_DTYPES = ("float16", "float32", "bfloat16")
 
 
 # ---------- config ----------
@@ -67,8 +73,10 @@ def load_config(path: Path) -> dict:
     cfg = _read_config(path)
     if not isinstance(cfg.get("simulated"), bool):
         raise TypeError(f"{path}: `simulated` must be set to true or false explicitly")
-    if cfg.get("method") != "lora":
-        raise ValueError(f"{path}: only method lora is built so far")
+    if cfg.get("method") not in METHODS:
+        raise ValueError(f"{path}: method must be one of {METHODS}, got {cfg.get('method')!r} (a full fine-tune is "
+                         "not built)")
+    _check_quant(path, cfg)
     gpus = int(cfg.get("gpus", 0))
     if gpus not in (1, 2):
         raise ValueError(f"{path}: gpus must be 1 or 2 (single node, Kaggle's 2x T4), got {cfg.get('gpus')!r}")
@@ -78,6 +86,51 @@ def load_config(path: Path) -> dict:
     if gpus == 2 and backend not in STRATEGIES:
         raise ValueError(f"{path}: dist_backend must be one of {STRATEGIES} on 2 GPUs, got {backend!r}")
     return cfg
+
+
+def _check_quant(path: Path, cfg: dict) -> None:
+    """A qlora config carries a `quant` block with every key set explicitly; a lora config carries none."""
+    quant = cfg.get("quant")
+    if cfg["method"] == "lora":
+        if quant is not None:
+            raise ValueError(f"{path}: a lora config has no `quant` block (that is method qlora)")
+        return
+    if not isinstance(quant, dict):
+        raise TypeError(f"{path}: method qlora needs a `quant` block with {list(QUANT_KEYS)}")
+    missing = [k for k in QUANT_KEYS if k not in quant]
+    if missing:
+        raise ValueError(f"{path}: the `quant` block must set {missing} explicitly")
+    unknown = sorted(set(quant) - set(QUANT_KEYS))
+    if unknown:
+        raise ValueError(f"{path}: unknown `quant` keys {unknown}")
+    if quant["load_in_4bit"] is not True:
+        raise ValueError(f"{path}: quant.load_in_4bit must be true for method qlora, got {quant['load_in_4bit']!r}")
+    if quant["bnb_4bit_quant_type"] not in QUANT_TYPES:
+        raise ValueError(f"{path}: quant.bnb_4bit_quant_type must be one of {QUANT_TYPES}, got "
+                         f"{quant['bnb_4bit_quant_type']!r}")
+    if quant["bnb_4bit_compute_dtype"] not in COMPUTE_DTYPES:
+        raise ValueError(f"{path}: quant.bnb_4bit_compute_dtype must be one of {COMPUTE_DTYPES}, got "
+                         f"{quant['bnb_4bit_compute_dtype']!r}")
+    for key in ("bnb_4bit_use_double_quant", "prepare_kbit_training"):
+        if not isinstance(quant[key], bool):
+            raise TypeError(f"{path}: quant.{key} must be true or false, got {quant[key]!r}")
+    if int(cfg.get("gpus", 0)) != 1:
+        raise ValueError(f"{path}: method qlora runs on 1 GPU only in N4.1, got gpus {cfg.get('gpus')!r}")
+
+
+def quantization_kwargs(cfg: dict) -> dict | None:
+    """The BitsAndBytesConfig arguments of a qlora config, as the config writes them (None for lora)."""
+    if cfg.get("method") != "qlora":
+        return None
+    return {k: cfg["quant"][k] for k in QUANT_BNB_KEYS}
+
+
+def bnb_config(cfg: dict):
+    import torch
+    from transformers import BitsAndBytesConfig
+
+    kw = quantization_kwargs(cfg)
+    return BitsAndBytesConfig(**{**kw, "bnb_4bit_compute_dtype": getattr(torch, kw["bnb_4bit_compute_dtype"])})
 
 
 def config_hash(cfg: dict) -> str:
@@ -180,11 +233,58 @@ def build_base(cfg: dict):
         for key in ("dtype", "attn_implementation"):
             if not m.get(key):
                 raise ValueError(f"model.{key} must be set explicitly for a Hub model (T4: float16, sdpa)")
+        # N4.1: bitsandbytes quantizes the weights as they load, onto this process's GPU (no `.to()` afterwards).
+        quant = {"quantization_config": bnb_config(cfg), "device_map": {"": _quant_device()}} \
+            if cfg.get("method") == "qlora" else {}
         model = AutoModelForCausalLM.from_pretrained(m["name"], revision=m.get("revision"),
                                                      dtype=getattr(torch, m["dtype"]),
-                                                     attn_implementation=m["attn_implementation"])
+                                                     attn_implementation=m["attn_implementation"], **quant)
         return model, HFTokenizer(m["name"], m.get("revision"))
     raise ValueError(f"unknown model kind {m['kind']!r}")
+
+
+def _quant_device() -> int:
+    """The GPU a 4-bit base loads onto (bitsandbytes' 4-bit layers need CUDA; there is no CPU fallback)."""
+    import torch
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("a 4-bit bitsandbytes base needs CUDA, and CUDA is not available")
+    return torch.cuda.current_device()
+
+
+def _place(model, device):
+    """`model.to(device)`, except for a quantized model: bitsandbytes placed it at load time, and `.to()` on it
+    raises or dequantizes."""
+    if getattr(model, "is_loaded_in_4bit", False) or getattr(model, "is_loaded_in_8bit", False):
+        return model
+    return model.to(device)
+
+
+def quant_facts(model) -> dict:
+    """What was really loaded: the model's 4-bit flag and the number of bitsandbytes Linear4bit layers in it."""
+    n = sum(1 for mod in model.modules()
+            if type(mod).__name__ == "Linear4bit" and type(mod).__module__.startswith("bitsandbytes"))
+    return {"quantized": bool(getattr(model, "is_loaded_in_4bit", False)), "linear4bit_modules": n}
+
+
+def quant_problem(cfg: dict, facts: dict) -> str | None:
+    """Why the loaded base does not match the method (None when it does). A measured qlora run needs a 4-bit base
+    (a silent fallback to fp16 would measure LoRA under QLoRA's name); a lora run never has one. A simulated qlora
+    run (the tiny CPU model) cannot be 4-bit and is not refused."""
+    four = facts["quantized"] or facts["linear4bit_modules"] > 0
+    if cfg["method"] == "qlora":
+        if cfg["simulated"] or (facts["quantized"] and facts["linear4bit_modules"] > 0):
+            return None
+        return (f"a measured qlora run needs a 4-bit base: is_loaded_in_4bit {facts['quantized']}, "
+                f"{facts['linear4bit_modules']} bitsandbytes Linear4bit layers")
+    if four:
+        return (f"a lora run must not have a 4-bit base: is_loaded_in_4bit {facts['quantized']}, "
+                f"{facts['linear4bit_modules']} bitsandbytes Linear4bit layers")
+    return None
+
+
+class QuantMismatch(RuntimeError):
+    """The loaded base's quantization is not the method's."""
 
 
 def lora_config(cfg: dict):
@@ -197,11 +297,19 @@ def lora_config(cfg: dict):
 
 def prepare_model(base, cfg: dict):
     """LoRA on the base, seeded first (the LoRA A matrices are drawn at random). Trainable weights are float32 even
-    on a float16 base: fp16 mixed precision's grad scaler cannot unscale float16 gradients."""
+    on a float16 base: fp16 mixed precision's grad scaler cannot unscale float16 gradients.
+
+    N4.1, method qlora with `quant.prepare_kbit_training`: peft's k-bit preparation first (it freezes the base, casts
+    the weights that are not 4-bit to float32 and enables non-reentrant gradient checkpointing), then the same seeded
+    LoRA init as method lora."""
+    import peft
     import torch
     from peft import get_peft_model
     from transformers import set_seed
 
+    if cfg.get("method") == "qlora" and cfg["quant"]["prepare_kbit_training"]:
+        base = peft.prepare_model_for_kbit_training(base, use_gradient_checkpointing=True,
+                                                    gradient_checkpointing_kwargs={"use_reentrant": False})
     set_seed(int(cfg["train"]["seed"]))
     model = get_peft_model(base, lora_config(cfg))
     for p in model.parameters():
@@ -285,6 +393,59 @@ def peft_check(cfg: dict) -> dict:
     return {"ok": not problems, "problems": problems, "lora_modules": len(layers), "r": lc["r"], "alpha": lc["alpha"],
             "target_modules": list(lc["target_modules"]), "wall_s": round(time.monotonic() - start, 2),
             "versions": {k: _version(k) for k in ("torch", "transformers", "peft", "torchao")}}
+
+
+def quant_check(cfg: dict) -> dict:
+    """N4.1, the run's own 4-bit path in the target environment before any measured step (L-17): the configured Hub
+    model loaded through `build_base` with its BitsAndBytesConfig, the quantization check (a measured run's), the
+    k-bit preparation and LoRA of `prepare_model`, then one fp16-autocast forward and backward pass on a short batch.
+    No CUDA, or a lora config, fails at once and loads nothing."""
+    import torch
+
+    start = time.monotonic()
+    cuda = torch.cuda.is_available()
+    rep = {"ok": False, "problems": [], "cuda": cuda, "quantized": None, "linear4bit_modules": None,
+           "quant": quantization_kwargs(cfg), "model": cfg["model"]["name"], "model_revision": cfg["model"].get("revision"),
+           "peak_mem_alloc_mb": None, "trainable_params": None,
+           "versions": {k: _version(k) for k in ("torch", "transformers", "peft", "bitsandbytes", "torchao")}}
+    if cfg.get("method") != "qlora":
+        rep["problems"].append(f"quant-check is for a qlora config, not method {cfg.get('method')!r}")
+    elif not cuda:
+        rep["problems"].append("CUDA is not available: a 4-bit bitsandbytes base needs a GPU")
+    if rep["problems"]:
+        rep["wall_s"] = round(time.monotonic() - start, 2)
+        return rep
+    torch.cuda.reset_peak_memory_stats()
+    base, _tok = build_base(cfg)
+    facts = quant_facts(base)
+    rep.update(facts)
+    if problem := quant_problem({**cfg, "simulated": False}, facts):
+        rep["problems"].append(problem)
+    model = prepare_model(base, cfg)
+    trainable = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+    rep["trainable_params"] = sum(p.numel() for _, p in trainable)
+    if any("lora_" not in n for n, _ in trainable):
+        rep["problems"].append("weights other than LoRA's are trainable")
+    if any(p.dtype != torch.float32 for _, p in trainable):
+        rep["problems"].append("a trainable LoRA weight is not float32")
+    model.train()
+    device = next(model.parameters()).device
+    ids = torch.randint(10, 1000, (2, 64), device=device)
+    with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=bool(cfg["train"].get("fp16"))):
+        loss = model(input_ids=ids, labels=ids, attention_mask=torch.ones_like(ids)).loss
+    if not bool(torch.isfinite(loss.detach()).all()):
+        rep["problems"].append(f"the loss is {float(loss.detach())}, not finite")
+    else:
+        loss.backward()
+        if not any(p.grad is not None and bool(p.grad.abs().sum() > 0) for n, p in trainable if "lora_B" in n):
+            rep["problems"].append("no gradient reached a LoRA B matrix")
+    model.zero_grad(set_to_none=True)
+    rep["peak_mem_alloc_mb"] = torch.cuda.max_memory_allocated() / 2**20
+    rep["ok"] = not rep["problems"]
+    rep["wall_s"] = round(time.monotonic() - start, 2)
+    del model, base
+    torch.cuda.empty_cache()
+    return rep
 
 
 def memory_probe(model, examples: list[dict], pad_id: int, micro_batch: int, fp16: bool) -> dict:
@@ -471,7 +632,7 @@ def _versions() -> dict:
     import transformers
 
     return {"torch": torch.__version__, "torch_cuda": torch.version.cuda, "transformers": transformers.__version__,
-            "peft": peft.__version__}
+            "peft": peft.__version__, "bitsandbytes": _version("bitsandbytes")}
 
 
 @dataclass
@@ -517,6 +678,9 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry | Non
     device = dist.device_for(w.local_rank, cuda)
     out_dir = Path(out_dir)
     base, tok = build_base(cfg)
+    facts = quant_facts(base)
+    if problem := quant_problem(cfg, facts):  # before the registry and the Trainer: nothing is measured
+        raise QuantMismatch(problem)
     model = prepare_model(base, cfg)
     seq_len = int(t["seq_len"])
     examples = build_examples(prepared.splits["train"], tok, cfg["prompt_template"], seq_len)
@@ -526,7 +690,7 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry | Non
     probe = None
     if t.get("memory_probe") and cfg.get("dist_backend") != "fsdp":  # FSDP shards the model inside the Trainer
         if cuda:
-            model.to(device)
+            model = _place(model, device)
         probe = memory_probe(model, examples, tok.pad_token_id, int(t["micro_batch"]), bool(t.get("fp16")))
     if cuda:
         torch.cuda.reset_peak_memory_stats(device)
@@ -662,6 +826,9 @@ def train(cfg: dict, prepared: Prepared, out_dir: Path, registry: Registry | Non
         "consumed_tokens_per_s": consumed / wall, "consumed_padded_tokens_per_s": padded / wall,
         "steady_consumed_tokens_per_s": steady_consumed,
         "ranks": [{k: v for k, v in r.items() if k != "step_tokens"} for r in ranks],
+        # N4.1: the method, its 4-bit settings, and what was really loaded
+        "method": cfg["method"], "quant": quantization_kwargs(cfg), **facts,
+        "trainable_params": sum(p.numel() for p in model.parameters() if p.requires_grad),
     }
     return TrainResult(run_id=run_id, adapter_id=adapter_id, adapter_dir=adapter_dir, model=model, tok=tok,
                        summary=summary, step_tokens=_merge_step_tokens(ranks))

@@ -119,8 +119,8 @@ def breaks() -> list[Break]:
     add(_b("G-n31-configs", G, "    problems = n31_prereg_problems(cfgs, root)\n    if problems:",
            "    problems = n31_prereg_problems(cfgs, root)\n    if False:", GUARDS_T))
     # ---- the CLI calls the guards before anything loads (t2s.cli)
-    add(_b("C-train-prereg-flag", CLI, "    guards.check_measured_run(cfg, prepared, amendment=a.prereg)",
-           "    guards.check_measured_run(cfg, prepared)", GUARDS_T))
+    add(_b("C-train-prereg-flag", CLI, "    guards.check_measured_run(cfg, prepared, amendment=a.prereg)\n    w = dist",
+           "    guards.check_measured_run(cfg, prepared)\n    w = dist", GUARDS_T))
     add(_b("C-dist-check-guard", CLI, "    guards.check_n31_configs([cfg])\n", "", GUARDS_T))
     add(_b("C-scaling-guard", CLI, "    guards.check_n31_configs([c1, c2])\n", "", GUARDS_T))
     add(_b("C-registry-rank-0", CLI, ' if w.main else None\n    try:', ' if True else None\n    try:', PIPE_T))
@@ -205,7 +205,7 @@ def breaks() -> list[Break]:
                       ("every-gpu-sampled", "    if have != list(range(world)):"),
                       ("registry-run", "            if len(rows) != 1:"),
                       ("prereg-now", "    if expect.prereg_now_sha256 != expect.prereg_sha256:"),
-                      ("never-overwrite", "    if blocked := _existing_run(results):"),
+                      ("never-overwrite", "    if blocked := _existing_run(results, top):"),
                       ("tag-amendment", "    if slots is None:\n        raise Refused("),
                       ("tag-prereg", "    if problems:\n        raise Refused([f\"prereg at {tag}")):
         first, *rest = line.split("\n", 1)

@@ -7,6 +7,9 @@
 - N3.1: a measured 2-GPU run (a config with `prereg_amendment: n31`, or `--prereg n31`) also needs docs/prereg.md to
   hold "## Amendment 1: N3.1 2-GPU scaling" with every slot in N31_SLOTS filled (`OWNER TO SET` is unfilled) and the
   Strategy, Model, Global batch and Steps slots agreeing with every config of the run.
+- N4.1: a measured LoRA-vs-QLoRA step (a config with `prereg_amendment: n41`, or `--prereg n41`) needs
+  "## Amendment 2: N4.1 LoRA vs QLoRA" with every slot in N41_SLOTS filled, the Methods, Model, QLoRA recipe, Global
+  batch and Steps slots agreeing with every config, and criteria and a target loss that t2s.methods can apply.
 """
 
 from __future__ import annotations
@@ -27,7 +30,10 @@ WEIGHT_SUFFIXES = (".safetensors", ".bin", ".pt", ".pth", ".gguf", ".ckpt", ".on
 N31_AMENDMENT = "Amendment 1: N3.1 2-GPU scaling"
 N31_SLOTS = ("Strategy", "Model", "Global batch", "Steps", "Baseline", "Repeats", "Threshold applies to",
              "Quality check", "Target loss", "Kaggle hours")
-AMENDMENTS = {"n31": (N31_AMENDMENT, N31_SLOTS)}
+N41_AMENDMENT = "Amendment 2: N4.1 LoRA vs QLoRA"
+N41_SLOTS = ("Methods", "Model", "QLoRA recipe", "Global batch", "Steps", "LoRA baseline", "Repeats", "Eval",
+             "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Kaggle hours")
+AMENDMENTS = {"n31": (N31_AMENDMENT, N31_SLOTS), "n41": (N41_AMENDMENT, N41_SLOTS)}
 _SLOT = re.compile(r"^- \*\*(?P<label>[^*]+)\*\*:[ \t]*(?P<value>.*?)[ \t]*$", re.MULTILINE)
 
 
@@ -71,16 +77,38 @@ def _first_int(value: str) -> int | None:
     return int(m.group().replace(",", "")) if m else None
 
 
+def slot_problems(slots: dict[str, str], labels: tuple[str, ...], node: str) -> list[str]:
+    """Each slot of `labels` that is missing, empty or unfilled (N3.1's and N4.1's amendments)."""
+    problems = []
+    for label in labels:
+        value = slots.get(label)
+        if value is None:
+            problems.append(f"the {node} amendment has no slot '{label}'")
+        elif not value.strip():
+            problems.append(f"the {node} amendment slot '{label}' is empty")
+        elif m := PLACEHOLDER.search(value):
+            problems.append(f"the {node} amendment slot '{label}' is unfilled ({m.group()!r})")
+    return problems
+
+
 def _slot_config_problems(slots: dict[str, str], cfg: dict) -> list[str]:
+    from t2s import dist
+
+    problems = _shared_config_problems(slots, cfg)
+    backend = cfg.get("dist_backend", "none")
+    if backend in dist.STRATEGIES and not re.search(rf"\b{backend}\d*\b", slots["Strategy"], re.IGNORECASE):
+        problems.append(f"slot 'Strategy' ({slots['Strategy']!r}) does not name the config's strategy {backend}")
+    return problems
+
+
+def _shared_config_problems(slots: dict[str, str], cfg: dict) -> list[str]:
+    """The Model, Global batch and Steps slots against a config (both amendments have them)."""
     from t2s import dist
 
     problems = []
     name = cfg["model"]["name"]
     if name not in slots["Model"]:
         problems.append(f"slot 'Model' ({slots['Model']!r}) does not name the config's model {name}")
-    backend = cfg.get("dist_backend", "none")
-    if backend in dist.STRATEGIES and not re.search(rf"\b{backend}\d*\b", slots["Strategy"], re.IGNORECASE):
-        problems.append(f"slot 'Strategy' ({slots['Strategy']!r}) does not name the config's strategy {backend}")
     gb = dist.global_batch(cfg)
     if _first_int(slots["Global batch"]) != gb:
         problems.append(f"slot 'Global batch' ({slots['Global batch']!r}) is not the config's global batch {gb}")
@@ -97,18 +125,67 @@ def n31_prereg_problems(cfgs: list[dict], root: Path | None = None) -> list[str]
     slots = amendment_slots(text)
     if slots is None:
         return [*problems, f"docs/prereg.md has no '## {N31_AMENDMENT}' section: the owner's N3.1 slots are not committed"]
-    for label in N31_SLOTS:
-        value = slots.get(label)
-        if value is None:
-            problems.append(f"the N3.1 amendment has no slot '{label}'")
-        elif not value.strip():
-            problems.append(f"the N3.1 amendment slot '{label}' is empty")
-        elif m := PLACEHOLDER.search(value):
-            problems.append(f"the N3.1 amendment slot '{label}' is unfilled ({m.group()!r})")
+    problems += slot_problems(slots, N31_SLOTS, "N3.1")
     if problems:
         return problems
     for cfg in cfgs:
         problems += _slot_config_problems(slots, cfg)
+    return problems
+
+
+def _names(value: str, phrase: str) -> bool | None:
+    """True when the slot names `phrase`, False when it names it negated ("no ...", "without ..."), None when it
+    does not name it at all (case ignored)."""
+    m = re.search(rf"(\b(?:no|without)\s+)?{re.escape(phrase)}", value, re.IGNORECASE)
+    if not m:
+        return None
+    return m.group(1) is None
+
+
+def _n41_config_problems(slots: dict[str, str], cfg: dict) -> list[str]:
+    problems = _shared_config_problems(slots, cfg)
+    method = cfg["method"]
+    pattern = r"\bQLoRA\b" if method == "qlora" else r"(?<!Q)LoRA\b"
+    if not re.search(pattern, slots["Methods"]):
+        problems.append(f"slot 'Methods' ({slots['Methods']!r}) does not name the config's method {method}")
+    if method != "qlora":
+        return problems
+    q, recipe = cfg["quant"], slots["QLoRA recipe"]
+    qtype = q["bnb_4bit_quant_type"]
+    if not re.search(rf"\b{qtype}\b", recipe, re.IGNORECASE):
+        problems.append(f"slot 'QLoRA recipe' ({recipe!r}) does not name the config's quant type {qtype}")
+    dtype = q["bnb_4bit_compute_dtype"]
+    short = {"float16": "fp16", "float32": "fp32", "bfloat16": "bf16"}[dtype]
+    if not re.search(rf"\b(?:{dtype}|{short})\b", recipe, re.IGNORECASE):
+        problems.append(f"slot 'QLoRA recipe' ({recipe!r}) does not name the config's compute dtype {dtype}")
+    for key, phrase in (("bnb_4bit_use_double_quant", "double quantization"),
+                        ("prepare_kbit_training", "prepare_model_for_kbit_training")):
+        if _names(recipe, phrase) is not q[key]:
+            want = phrase if q[key] else f"no {phrase}"
+            problems.append(f"slot 'QLoRA recipe' ({recipe!r}) does not say {want!r}, as the config does")
+    return problems
+
+
+def n41_prereg_problems(cfgs: list[dict], root: Path | None = None) -> list[str]:
+    """Why the N4.1 amendment does not allow a measured LoRA-vs-QLoRA step of these configs ([] when it does)."""
+    from t2s import methods
+
+    text = _prereg_text(ROOT if root is None else root)
+    problems = prereg_problems(text)
+    section = amendment_slots(text, N41_AMENDMENT)
+    if section is None:
+        return [*problems, (f"docs/prereg.md has no '## {N41_AMENDMENT}' section: the owner's N4.1 slots are not "
+                            "committed")]
+    problems += slot_problems(section, N41_SLOTS, "N4.1")
+    if problems:
+        return problems
+    for cfg in cfgs:
+        problems += [p for p in _n41_config_problems(section, cfg) if p not in problems]
+    try:
+        methods.parse_criteria(section)
+        methods.parse_target(section["Target loss"])
+    except ValueError as exc:
+        problems.append(str(exc))
     return problems
 
 
@@ -118,7 +195,8 @@ def measured_run_problems(cfg: dict, prepared, root: Path | None = None, amendme
     if amendment is None:
         amendment = cfg.get("prereg_amendment")
     if amendment is not None:  # check_measured_run has refused an unknown one, simulated or not
-        problems += [p for p in n31_prereg_problems([cfg], root) if p not in problems]
+        check = n41_prereg_problems if amendment == "n41" else n31_prereg_problems
+        problems += [p for p in check([cfg], root) if p not in problems]
     manifest = root / MANIFEST
     if not manifest.is_file():
         problems.append(f"no committed manifest at {MANIFEST}")
@@ -152,6 +230,21 @@ def check_n31_configs(cfgs: list[dict], root: Path | None = None) -> None:
     problems = n31_prereg_problems(cfgs, root)
     if problems:
         raise RefusedRun("measured N3.1 step refused: " + "; ".join(problems))
+
+
+def check_amendment(amendment: str, cfgs: list[dict], root: Path | None = None) -> None:
+    """For commands that read no prepared data (quant-check, method-report; N3.1's dist-check and scaling-report):
+    refuse a measured config on a prereg whose amendment does not allow it."""
+    if amendment not in AMENDMENTS:
+        raise RefusedRun(f"unknown prereg amendment {amendment!r} (known: {sorted(AMENDMENTS)})")
+    if amendment == "n31":
+        check_n31_configs(cfgs, root)
+        return
+    if all(c.get("simulated") is not False for c in cfgs):
+        return
+    problems = n41_prereg_problems(cfgs, root)
+    if problems:
+        raise RefusedRun("measured N4.1 step refused: " + "; ".join(problems))
 
 
 def bundle(results: Path, out_zip: Path, prefix: str = "n21") -> list[str]:

@@ -5,6 +5,7 @@ base must refuse, not measure). Model loading is stubbed, so nothing is download
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 
 import n31_helpers as h31
@@ -19,6 +20,11 @@ pytestmark = pytest.mark.filterwarnings("ignore::FutureWarning")
 
 QUANT = {"load_in_4bit": True, "bnb_4bit_quant_type": "nf4", "bnb_4bit_use_double_quant": True,
          "bnb_4bit_compute_dtype": "float16"}
+
+
+def _message(excinfo, tmp: Path) -> str:
+    """The refusal without the config's path: tmp_path holds the test's own name ("..._quant_...", "..._method_...")."""
+    return str(excinfo.value).replace(str(tmp), "<tmp>")
 
 
 def _cfg_file(tmp: Path, over: dict, name: str = "c.yaml") -> Path:
@@ -56,8 +62,9 @@ def test_a_qlora_config_missing_any_quant_key_is_refused(tmp_path, key):
     quant = {**QUANT, "prepare_kbit_training": True}
     quant.pop(key)
     p = _cfg_file(tmp_path, {"method": "qlora", "quant": quant})
-    with pytest.raises(ValueError, match=key):
+    with pytest.raises(ValueError) as e:
         train.load_config(p)
+    assert key in _message(e, tmp_path)
 
 
 @pytest.mark.parametrize("over, match", [
@@ -75,16 +82,18 @@ def test_a_qlora_config_missing_any_quant_key_is_refused(tmp_path, key):
     ({"method": "full"}, "method"),
 ])
 def test_bad_method_or_quant_blocks_are_refused(tmp_path, over, match):
-    with pytest.raises((ValueError, TypeError), match=match):
+    with pytest.raises((ValueError, TypeError)) as e:
         train.load_config(_cfg_file(tmp_path, over))
+    assert re.search(match, _message(e, tmp_path)), e.value
 
 
 def test_qlora_is_one_gpu_only(tmp_path):
     p = _cfg_file(tmp_path, {"method": "qlora", "quant": {**QUANT, "prepare_kbit_training": True}, "gpus": 2,
                              "dist_backend": "ddp", "dist": {"backend": "nccl", "find_unused_parameters": False,
                                                              "timeout_s": 600}, "train": {"grad_accum": 1}})
-    with pytest.raises(ValueError, match="1 GPU"):
+    with pytest.raises(ValueError) as e:
         train.load_config(p)
+    assert "1 GPU" in _message(e, tmp_path)
 
 
 def test_build_base_loads_a_hub_model_in_4bit_with_the_config_s_arguments(monkeypatch):
@@ -100,7 +109,7 @@ def test_build_base_loads_a_hub_model_in_4bit_with_the_config_s_arguments(monkey
     monkeypatch.setattr(train, "HFTokenizer", lambda name, revision=None: ("tok", name, revision))
     monkeypatch.setattr(train, "_quant_device", lambda: 0)
     cfg = train.load_config(h.CFG_QLORA)
-    _model, tok = train.build_base(cfg)
+    _model, _tok = train.build_base(cfg)
     q = seen["quantization_config"]
     assert isinstance(q, transformers.BitsAndBytesConfig)
     assert (q.load_in_4bit, q.load_in_8bit, q.bnb_4bit_quant_type, q.bnb_4bit_use_double_quant) == (True, False, "nf4",

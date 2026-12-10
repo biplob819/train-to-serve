@@ -293,7 +293,7 @@ def test_a_failed_step_lands_partial_with_only_earlier_files(tmp_path, built):
 
 
 @pytest.mark.parametrize("failed, later", [("train-qlora", "runs/run-qlora/train_summary.json"),
-                                           ("train-lora", "registry.sqlite"),
+                                           ("prep", "registry.sqlite"),
                                            ("generate", "eval/base/predictions.jsonl"),
                                            ("generate", "methods.json"),
                                            ("prep", "runs/run-lora/step_tokens.jsonl"),

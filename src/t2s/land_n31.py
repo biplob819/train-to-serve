@@ -22,6 +22,7 @@ import os
 import posixpath
 import re
 import shutil
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -94,17 +95,20 @@ def written_by(rel: str) -> str | None:
     return None
 
 
-def later_files_problems(root: Path, failed_at) -> list[str]:
-    if failed_at not in FAILABLE_STEPS:
+def later_files_problems(root: Path, failed_at, steps: tuple[str, ...] = FAILABLE_STEPS, by_step=None) -> list[str]:
+    """Files a step after the failed one writes (and the failed training step's own run files). N4.1 passes its
+    steps and its `written_by`."""
+    by_step = written_by if by_step is None else by_step
+    if failed_at not in steps:
         return []  # reported by the session check
-    stop = FAILABLE_STEPS.index(failed_at)
+    stop = steps.index(failed_at)
     out = []
     for f in sorted(p for p in Path(root).rglob("*") if p.is_file()):
         rel = f.relative_to(root).as_posix()
-        by = written_by(rel)
+        by = by_step(rel)
         if by is None:
             continue
-        at = FAILABLE_STEPS.index(by)
+        at = steps.index(by)
         if at > stop:
             out.append(f"{rel}: written by {by}, a step after the failed step {failed_at}: this zip mixes sessions "
                        "or steps")
@@ -191,28 +195,10 @@ def expectations(repo: Path, tag: str = TAG) -> Expect:
 def _session_problems(s, expect: Expect, mode: str) -> list[str]:
     if not isinstance(s, dict):
         return ["session.json is not a JSON object"]
-    p = [f"session.json has no {k}" for k in SESSION_KEYS if k not in s]
-    for key, want in (("provider", expect.provider), ("tag", expect.tag), ("commit", expect.tag_commit),
-                      ("prereg_sha256", expect.prereg_sha256)):
-        if key in s and s[key] != want:
-            p.append(f"session {key} is {s[key]!r}, expected {want!r}")
-    failed = s.get("failed_step")
-    if mode == "full" and (failed is not None or s.get("error") is not None):
-        p.append("session error is set although failed_step is None")
-    if mode != "full":
-        if failed not in FAILABLE_STEPS:
-            p.append(f"session failed_step {failed!r} is not one of {', '.join(FAILABLE_STEPS)}")
-        if not isinstance(s.get("error"), str) or not s["error"].strip():
-            p.append("session error is empty for a failed run")
-    hours = s.get("session_hours")
-    if "session_hours" in s and not (n21._num(hours) and 0 <= hours <= 48):
-        p.append(f"session_hours {hours!r} is not a duration in hours")
-    if "finished_at" in s and not (isinstance(s["finished_at"], str) and FINISHED.fullmatch(s["finished_at"])):
-        p.append(f"session finished_at {s.get('finished_at')!r} is not a UTC timestamp")
-    if "steps_min" in s and (not isinstance(s["steps_min"], dict) or not all(n21._num(v) for v in s["steps_min"].values())):
-        p.append("session steps_min is not minutes per step")
-    if mode != "full" and failed == "setup":
-        return p  # setup can fail before the GPUs and the kernel's packages are known
+    p, more = session_basics(s, expect, mode, SESSION_KEYS, FAILABLE_STEPS, KERNEL_PACKAGES,
+                             ("gpu_topology", "kernel_python"))
+    if not more:
+        return p
     if "cuda_visible_devices" in s and s["cuda_visible_devices"] != "0,1":
         p.append(f"session cuda_visible_devices is {s['cuda_visible_devices']!r}, the notebook sets '0,1'")
     if "cuda_device_order" in s and s["cuda_device_order"] != "PCI_BUS_ID":
@@ -228,16 +214,45 @@ def _session_problems(s, expect: Expect, mode: str) -> list[str]:
             p.append(f"session gpus: not two {expect.gpu_name}s ({gpus})")
         elif not all(n21.DRIVER.fullmatch(g.split(",")[1].strip()) for g in gpus if g.count(",") >= 2):
             p.append("session gpus lines carry no driver version")
+    return p
+
+
+def session_basics(s: dict, expect, mode: str, keys: tuple[str, ...], steps: tuple[str, ...],
+                   packages: tuple[str, ...], texts: tuple[str, ...]) -> tuple[list[str], bool]:
+    """The session checks N3.1 and N4.1 share (keys, provenance, the failure record, times, the kernel's packages),
+    and whether the GPU checks apply (not when setup failed: it can fail before the GPUs are known)."""
+    p = [f"session.json has no {k}" for k in keys if k not in s]
+    for key, want in (("provider", expect.provider), ("tag", expect.tag), ("commit", expect.tag_commit),
+                      ("prereg_sha256", expect.prereg_sha256)):
+        if key in s and s[key] != want:
+            p.append(f"session {key} is {s[key]!r}, expected {want!r}")
+    failed = s.get("failed_step")
+    if mode == "full" and (failed is not None or s.get("error") is not None):
+        p.append("session error is set although failed_step is None")
+    if mode != "full":
+        if failed not in steps:
+            p.append(f"session failed_step {failed!r} is not one of {', '.join(steps)}")
+        if not isinstance(s.get("error"), str) or not s["error"].strip():
+            p.append("session error is empty for a failed run")
+    hours = s.get("session_hours")
+    if "session_hours" in s and not (n21._num(hours) and 0 <= hours <= 48):
+        p.append(f"session_hours {hours!r} is not a duration in hours")
+    if "finished_at" in s and not (isinstance(s["finished_at"], str) and FINISHED.fullmatch(s["finished_at"])):
+        p.append(f"session finished_at {s.get('finished_at')!r} is not a UTC timestamp")
+    if "steps_min" in s and (not isinstance(s["steps_min"], dict) or not all(n21._num(v) for v in s["steps_min"].values())):
+        p.append("session steps_min is not minutes per step")
+    if mode != "full" and failed == "setup":
+        return p, False  # setup can fail before the GPUs and the kernel's packages are known
     if "driver_cuda" in s and not n21._num(s["driver_cuda"], positive=True):
         p.append("session driver_cuda is not a number")
     pk = s.get("kernel_packages")
     if "kernel_packages" in s and (not isinstance(pk, dict)
-                                   or not all(isinstance(pk.get(k), str) and pk[k] for k in KERNEL_PACKAGES)):
-        p.append(f"session kernel_packages lacks one of {', '.join(KERNEL_PACKAGES)}")
-    for key in ("gpu_topology", "kernel_python"):
+                                   or not all(isinstance(pk.get(k), str) and pk[k] for k in packages)):
+        p.append(f"session kernel_packages lacks one of {', '.join(packages)}")
+    for key in texts:
         if key in s and (not isinstance(s[key], str) or not s[key].strip()):
             p.append(f"session {key} is empty")
-    return p
+    return p, True
 
 
 def _run_problems(label: str, ts, cfg: dict, expect: Expect) -> list[str]:
@@ -310,9 +325,10 @@ def _dist_check_problems(d, expect: Expect) -> list[str]:
     return p
 
 
-def _registry_problems(root: Path, summaries: dict, expect: Expect) -> list[str]:
+def _registry_problems(root: Path, summaries: dict, expect, cfgs: dict | None = None) -> list[str]:
+    """Each summary's run in the registry at the tag's commit, its config's run (N4.1 passes its labels' configs)."""
     p = []
-    cfgs = {ONE: expect.cfg_one, TWO: expect.cfg_two}
+    cfgs = {ONE: expect.cfg_one, TWO: expect.cfg_two} if cfgs is None else cfgs
     with baseline._ReadOnlyRegistry(root / "registry.sqlite") as reg:
         for label, ts in summaries.items():
             rid = ts.get("run_id") if isinstance(ts, dict) else None
@@ -447,22 +463,37 @@ def next_commands(repo: Path, facts: dict) -> list[str]:
             "git add results/n31 docs/compute-log.md", f'git commit -m "{msg}"']
 
 
-def _existing_run(results: Path) -> str | None:
+def _existing_run(results: Path, top: str = TOP) -> str | None:
     if results.is_symlink():
-        return "results/n31 already exists as a symlink: refusing to write through it"
+        return f"results/{top} already exists as a symlink: refusing to write through it"
     if results.exists() and (not results.is_dir() or any(results.iterdir())):
-        return "results/n31 already holds a run: it is never overwritten. Move it aside first if it is to be replaced"
+        return (f"results/{top} already holds a run: it is never overwritten. Move it aside first if it is to be "
+                "replaced")
     return None
+
+
+# The LANDING.json fields from the facts (N4.1 has its own list).
+LANDING_KEYS = ("status", "failed_step", "tag", "tag_commit", "prereg_sha256", "prereg_commit", "model",
+                "model_revision", "strategy", "run_ids", "adapter_sha256", "efficiency", "verdict", "device_hours",
+                "gpus", "driver")
 
 
 def land(zip_path: Path, repo: Path, *, expect: Expect | None = None, tag: str = TAG,
          limits: Limits = DEFAULT_LIMITS, now: dt.datetime | None = None) -> Outcome:
+    return land_node(sys.modules[__name__], zip_path, repo, expect=expect, tag=tag, limits=limits, now=now)
+
+
+def land_node(mod, zip_path: Path, repo: Path, *, expect, tag: str, limits: Limits = DEFAULT_LIMITS,
+              now: dt.datetime | None = None) -> Outcome:
+    """The landing flow N3.1 and N4.1 share. `mod` is the node's module: its TOP, NODE, LANDING_KEYS, is_allowed,
+    expectations, validate, compute_log_row and next_commands."""
     zip_path, repo = Path(zip_path), Path(repo)
-    results = repo / "results" / TOP
-    if blocked := _existing_run(results):
+    top = mod.TOP
+    results = repo / "results" / top
+    if blocked := _existing_run(results, top):
         return Outcome(problems=[blocked])
     try:
-        expect = expect or expectations(repo, tag)
+        expect = expect or mod.expectations(repo, tag)
         n21.tests_command(repo)
     except Refused as exc:
         return Outcome(problems=exc.problems)
@@ -473,62 +504,64 @@ def land(zip_path: Path, repo: Path, *, expect: Expect | None = None, tag: str =
     except (zipfile.BadZipFile, OSError) as exc:
         return Outcome(problems=[f"{zip_path.name!r} is not a readable zip file ({type(exc).__name__})"])
     with zf:
-        problems = n21.inspect_zip(zf, zip_path.stat().st_size, limits, top=TOP, allowed=is_allowed)
+        problems = n21.inspect_zip(zf, zip_path.stat().st_size, limits, top=top, allowed=mod.is_allowed)
         if problems:
             return Outcome(problems=problems)
-        tmp = Path(tempfile.mkdtemp(prefix="t2s-land31-"))
+        tmp = Path(tempfile.mkdtemp(prefix=f"t2s-land-{top}-"))
         try:
             try:
-                root = n21.extract(zf, tmp, top=TOP)
+                root = n21.extract(zf, tmp, top=top)
             except Exception as exc:  # noqa: BLE001 - a corrupt or hostile zip can fail in zlib or zipfile
                 return Outcome(problems=[f"extracting the zip failed ({type(exc).__name__}: {exc})"])
-            rep = validate(root, expect)
+            rep = mod.validate(root, expect)
             out = Outcome(status=rep.mode, problems=rep.problems, warnings=rep.warnings, notes=rep.notes,
                           facts=rep.facts)
             if out.problems:
                 return out
-            out.log_row = compute_log_row(out.facts)
-            out.next_commands = next_commands(repo, out.facts)
-            _copy_in(root, results, out, zip_path, now)
+            out.log_row = mod.compute_log_row(out.facts)
+            out.next_commands = mod.next_commands(repo, out.facts)
+            _copy_in(root, results, out, zip_path, now, top, mod.NODE, mod.LANDING_KEYS)
             return out
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _copy_in(root: Path, results: Path, out: Outcome, zip_path: Path, now: dt.datetime | None) -> None:
-    stage = results.parent / f".{TOP}-landing-{uuid.uuid4().hex[:8]}"
+def _copy_in(root: Path, results: Path, out: Outcome, zip_path: Path, now: dt.datetime | None, top: str = TOP,
+             node: str = NODE, keys: tuple[str, ...] = LANDING_KEYS) -> None:
+    stage = results.parent / f".{top}-landing-{uuid.uuid4().hex[:8]}"
     try:
         results.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(root, stage, symlinks=True)
         f = out.facts
-        info = {**{k: f[k] for k in ("status", "failed_step", "tag", "tag_commit", "prereg_sha256", "prereg_commit",
-                                     "model", "model_revision", "strategy", "run_ids", "adapter_sha256", "efficiency",
-                                     "verdict", "device_hours", "gpus", "driver")},
+        info = {**{k: f[k] for k in keys},
                 "zip_name": zip_path.name, "zip_sha256": _sha256(zip_path.read_bytes()),
                 "landed_at": (now or dt.datetime.now(dt.UTC)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "tool": f"t2s land --node {NODE}"}
+                "tool": f"t2s land --node {node}"}
         (stage / "LANDING.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
         os.rename(stage, results)
         out.landed = True
     except OSError as exc:
-        out.problems.append(f"copying into results/{TOP} failed ({type(exc).__name__}: {exc}); nothing was landed")
+        out.problems.append(f"copying into results/{top} failed ({type(exc).__name__}: {exc}); nothing was landed")
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
 
-def format_outcome(out: Outcome) -> str:
+def format_outcome(out: Outcome, top: str = TOP, result: str | None = None, ts: str = "TS-03") -> str:
+    """The landing's report. N4.1 passes its folder, its result line and its catalog row."""
     lines: list[str] = []
     f = out.facts
+    if result is None and out.landed:
+        result = f"efficiency {f['efficiency']}, verdict {f['verdict']}"
     if not out.landed:
         n = len(out.problems)
         lines.append(f"REFUSED: {n} problem{'s' if n != 1 else ''}, nothing landed")
         lines += [f"  - {p}" for p in out.problems]
     elif out.status == "partial":
-        lines.append(f"PARTIAL: the run failed at {f['failed_step']}; landed in results/{TOP} labelled partial "
+        lines.append(f"PARTIAL: the run failed at {f['failed_step']}; landed in results/{top} labelled partial "
                      "(results are published pass or fail)")
     else:
-        lines.append(f"PASS: landed in results/{TOP} (full run, tag {f['tag']}, commit {f['tag_commit'][:12]}); "
-                     f"efficiency {f['efficiency']}, verdict {f['verdict']}")
+        lines.append(f"PASS: landed in results/{top} (full run, tag {f['tag']}, commit {f['tag_commit'][:12]}); "
+                     f"{result}")
     lines += [f"WARNING: {w}" for w in out.warnings]
     lines += [f"note: {n}" for n in out.notes]
     if out.landed:
@@ -538,6 +571,6 @@ def format_outcome(out: Outcome) -> str:
         lines += ["", "1. Append this row to docs/compute-log.md (the contract test needs the run ids in it):",
                   f"   {out.log_row}", "", "2. Then run, in order:"]
         lines += [f"   {c}" for c in out.next_commands]
-        lines += ["", ("This tool made no commit, left the catalog alone and sent nothing upstream; TS-03 stays "
+        lines += ["", (f"This tool made no commit, left the catalog alone and sent nothing upstream; {ts} stays "
                        "`building` until the verifier pass.")]
     return "\n".join(lines)

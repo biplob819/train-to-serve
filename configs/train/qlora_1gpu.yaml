@@ -1,0 +1,16 @@
+# N4.1: QLoRA on one Kaggle T4. `base:` is N2.1's LoRA config; only the keys that must differ are here
+# (t2s.methods.METHOD_KEYS; t2s.dist.comparable_problems refuses any other difference). The base model is loaded in
+# 4-bit by bitsandbytes; the LoRA weights, the optimizer and everything else are N2.1's.
+# A measured run: it refuses unless docs/prereg.md holds the filled N4.1 amendment (t2s.guards.n41_prereg_problems),
+# and before training when the loaded base is not 4-bit (t2s.train.quant_problem).
+base: lora_1gpu.yaml
+method: qlora
+prereg_amendment: n41
+quant:  # every key explicit (L-9); passed to transformers.BitsAndBytesConfig
+  load_in_4bit: true
+  bnb_4bit_quant_type: nf4  # the QLoRA paper's NormalFloat4
+  bnb_4bit_use_double_quant: true  # the quantization constants are quantized too
+  bnb_4bit_compute_dtype: float16  # the T4 has no bf16
+  prepare_kbit_training: true  # peft.prepare_model_for_kbit_training: the standard recipe (non-4-bit weights to fp32)
+train:
+  time_budget_s: 9000  # 150 min of training loop (QLoRA's rate on a T4 is a guess, spec.md); the step budget is 190 min

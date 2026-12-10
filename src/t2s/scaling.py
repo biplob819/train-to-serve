@@ -145,6 +145,26 @@ def _figures(run: dict, target: float | None) -> dict:
     return out
 
 
+def pair_problems(r1: dict, r2: dict, first: str, second: str) -> list[str]:
+    """Two runs are the same training only with the same steps, steady window and data, and the same non-pad and
+    padded tokens at every step (N3.1: 1 vs 2 GPUs; N4.1: LoRA vs QLoRA). `first` and `second` name the sides."""
+    s1, s2 = r1["summary"], r2["summary"]
+    problems = []
+    if s1.get("steps") != s2.get("steps"):
+        problems.append(f"steps: {s1.get('steps')} {first}, {s2.get('steps')} {second}")
+    if s1.get("probe_steps") != s2.get("probe_steps"):
+        problems.append("probe_steps differ: the steady windows are not the same steps")
+    if s1.get("data_hash") != s2.get("data_hash"):
+        problems.append("data_hash differs between the runs")
+    a, b = r1["step_tokens"] or [], r2["step_tokens"] or []
+    for x, y in zip(a, b, strict=False):
+        if (x["tokens"], x["padded_tokens"]) != (y["tokens"], y["padded_tokens"]):
+            problems.append(f"step {x['step']}: {x['tokens']} non-pad / {x['padded_tokens']} padded tokens {first}, "
+                            f"{y['tokens']} / {y['padded_tokens']} {second}: not the same micro-batches")
+            break
+    return problems
+
+
 def report(results: Path, one: str, two: str, cfg_one: dict, cfg_two: dict, *, threshold: float | None,
            target_loss: float | None = None, reference: Path | None = None) -> dict:
     results = Path(results)
@@ -154,19 +174,7 @@ def report(results: Path, one: str, two: str, cfg_one: dict, cfg_two: dict, *, t
         problems.append(f"configs: {cfg_one['gpus']} and {cfg_two['gpus']} GPUs, expected 1 and 2")
     problems += _run_problems(one, runs[one], cfg_one) + _run_problems(two, runs[two], cfg_two)
     s1, s2 = runs[one]["summary"], runs[two]["summary"]
-    if s1.get("steps") != s2.get("steps"):
-        problems.append(f"steps: {s1.get('steps')} on 1 GPU, {s2.get('steps')} on {s2.get('world_size')}")
-    if s1.get("probe_steps") != s2.get("probe_steps"):
-        problems.append("probe_steps differ: the steady windows are not the same steps")
-    if s1.get("data_hash") != s2.get("data_hash"):
-        problems.append("data_hash differs between the runs")
-    a, b = runs[one]["step_tokens"] or [], runs[two]["step_tokens"] or []
-    for x, y in zip(a, b, strict=False):
-        if (x["tokens"], x["padded_tokens"]) != (y["tokens"], y["padded_tokens"]):
-            problems.append(f"step {x['step']}: {x['tokens']} non-pad / {x['padded_tokens']} padded tokens on 1 GPU, "
-                            f"{y['tokens']} / {y['padded_tokens']} on {s2.get('world_size')}: not the same "
-                            "micro-batches")
-            break
+    problems += pair_problems(runs[one], runs[two], "on 1 GPU", f"on {s2.get('world_size')}")
     figures = {}
     for label in (one, two):
         try:
@@ -226,19 +234,20 @@ def write(path: Path, rep: dict) -> None:
     Path(path).write_text(json.dumps(rep, indent=2, sort_keys=True) + "\n")
 
 
-def _diff(a, b, path: str, out: list[str]) -> None:
+def _diff(a, b, path: str, out: list[str], name: str = "scaling.json") -> None:
+    """Every difference between a committed report `a` and a recomputed one `b` (N4.1 reuses it for methods.json)."""
     if isinstance(a, dict) and isinstance(b, dict):
         for k in sorted(set(a) | set(b)):
-            _diff(a.get(k, "<absent>"), b.get(k, "<absent>"), f"{path}.{k}" if path else k, out)
+            _diff(a.get(k, "<absent>"), b.get(k, "<absent>"), f"{path}.{k}" if path else k, out, name)
     elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
         for i, (x, y) in enumerate(zip(a, b, strict=True)):
-            _diff(x, y, f"{path}[{i}]", out)
+            _diff(x, y, f"{path}[{i}]", out, name)
     elif (isinstance(a, int | float) and isinstance(b, int | float) and not isinstance(a, bool)
           and not isinstance(b, bool)):
         if not math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12):
-            out.append(f"scaling.json {path} is {a!r}, the landed files give {b!r}")
+            out.append(f"{name} {path} is {a!r}, the landed files give {b!r}")
     elif a != b:
-        out.append(f"scaling.json {path} is {a!r}, the landed files give {b!r}")
+        out.append(f"{name} {path} is {a!r}, the landed files give {b!r}")
 
 
 def check(results: Path, cfg_one: dict, cfg_two: dict, *, threshold: float | None,

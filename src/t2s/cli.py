@@ -1,5 +1,5 @@
-"""`python -m t2s <command>`: prep, train, launch, dist-check, scaling-report, generate, score, bundle, land,
-gold-timing, smoke. The Makefile and the Kaggle
+"""`python -m t2s <command>`: prep, train, launch, dist-check, scaling-report, generate, score, quant-check,
+method-report, bundle, land, gold-timing, smoke. The Makefile and the Kaggle
 notebook wrap these; every GPU step runs as its own process so its GPU memory is released when it ends."""
 
 from __future__ import annotations
@@ -153,7 +153,7 @@ def _sha(adapter: Path | None) -> str | None:
 def cmd_generate(a: argparse.Namespace) -> int:
     cfg = train.load_config(Path(a.config))
     prepared = data.read_prepared(Path(a.data))
-    guards.check_measured_run(cfg, prepared)
+    guards.check_measured_run(cfg, prepared, amendment=a.prereg)
     rows = prepared.splits["eval"]
     passes = [generate.parse_pass(s) for s in a.passes]
     if len({p.label for p in passes}) != len(passes):
@@ -228,6 +228,39 @@ def cmd_score(a: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def cmd_quant_check(a: argparse.Namespace) -> int:
+    """Setup's check (N4.1, L-17): the QLoRA config's 4-bit load, k-bit preparation, LoRA and one forward and
+    backward pass on this machine's GPU. The report is written pass or fail."""
+    cfg = train.load_config(Path(a.config))
+    guards.check_amendment("n41", [cfg])
+    report = train.quant_check(cfg)
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.out).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    print(json.dumps({k: report[k] for k in ("ok", "problems", "quantized", "linear4bit_modules")}))
+    return 0 if report["ok"] else 1
+
+
+def cmd_method_report(a: argparse.Namespace) -> int:
+    """N4.1: score the base, run-lora and run-qlora passes, then compare the methods (results/<n41>/methods.json),
+    under the prereg's Amendment 2. Exits 1 when the runs are not comparable."""
+    from t2s import methods
+
+    cl, cq = train.load_config(Path(a.config_lora)), train.load_config(Path(a.config_qlora))
+    guards.check_amendment("n41", [cl, cq])
+    prepared = data.read_prepared(Path(a.data))
+    guards.check_measured_run(cl, prepared, amendment="n41")
+    guards.check_measured_run(cq, prepared, amendment="n41")
+    results = Path(a.results)
+    with Registry(Path(a.registry)) as reg:
+        methods.score_passes(cl, prepared, results, reg)
+    prereg = (guards.ROOT / "docs" / "prereg.md").read_text()
+    rep = methods.report(results, cl, cq, criteria=methods.criteria_from_prereg(prereg),
+                         target_loss=methods.target_from_prereg(prereg))
+    methods.write(results / "methods.json", rep)
+    print(json.dumps({k: rep[k] for k in ("comparable", "verdict", "qlora_vs_lora", "problems")}, indent=2))
+    return 1 if not rep["comparable"] else 0
+
+
 def cmd_vllm_smoke(a: argparse.Namespace) -> int:
     """Before any training: start vLLM exactly as the eval will (LoRA on), run 4 base prompts, then a zero-adapter and
     a random-adapter LoRA request, and check the outputs (pre-run review, N2.1). With --publish the report also goes
@@ -265,7 +298,9 @@ def cmd_land(a: argparse.Namespace) -> int:
     mod = land
     if a.node == "N3.1":
         from t2s import land_n31 as mod  # the same interface; N3.1's layout and contract
-    tag = mod.TAG if a.node == "N3.1" and a.tag == land.TAG else a.tag  # --tag's default is N2.1's
+    elif a.node == "N4.1":
+        from t2s import land_n41 as mod  # N4.1's layout and contract
+    tag = mod.TAG if a.node != "N2.1" and a.tag == land.TAG else a.tag  # --tag's default is N2.1's
     out = mod.land(Path(a.zip), Path(a.repo), tag=tag)
     print(mod.format_outcome(out))
     if not out.landed:
@@ -319,7 +354,7 @@ def build_parser() -> argparse.ArgumentParser:
     tr.add_argument("--label", default="run-a")
     tr.add_argument("--eval", action="store_true", help="score the adapter on the eval split afterwards (smoke)")
     tr.add_argument("--prereg", help="apply a prereg amendment to this run too (n31: the 1-GPU baseline re-measured "
-                                     "in the N3.1 session)")
+                                     "in the N3.1 session; n41: the LoRA side of N4.1)")
     tr.set_defaults(fn=cmd_train)
     lc = sub.add_parser("launch", help="run a t2s command in N processes (torchrun standalone, no restarts)")
     lc.add_argument("--nproc", type=int, required=True)
@@ -346,6 +381,7 @@ def build_parser() -> argparse.ArgumentParser:
     ge.add_argument("--engine", choices=("vllm", "hf"))
     ge.add_argument("--pass", dest="passes", action="append", required=True,
                     help="label[:raw|chat][=adapter_dir], repeatable")
+    ge.add_argument("--prereg", help="apply a prereg amendment to this step too (n41: the N4.1 eval passes)")
     ge.set_defaults(fn=cmd_generate)
     sc = sub.add_parser("score", help="score every pass, promotion rule, repeatability, summary")
     sc.add_argument("--config", required=True)
@@ -359,6 +395,17 @@ def build_parser() -> argparse.ArgumentParser:
     vs.add_argument("--out", required=True, help="the zero and random adapters and smoke.json go here (outside results)")
     vs.add_argument("--publish", help="also write the report here (results/n21/smoke.json: the JSON only)")
     vs.set_defaults(fn=cmd_vllm_smoke)
+    qc = sub.add_parser("quant-check", help="N4.1: the QLoRA config's 4-bit load and one training pass on the GPU")
+    qc.add_argument("--config", required=True)
+    qc.add_argument("--out", required=True, help="the report (results/n41/quant_check.json), pass or fail")
+    qc.set_defaults(fn=cmd_quant_check)
+    mr = sub.add_parser("method-report", help="N4.1: score the three passes and compare LoRA with QLoRA")
+    mr.add_argument("--results", required=True)
+    mr.add_argument("--config-lora", required=True)
+    mr.add_argument("--config-qlora", required=True)
+    mr.add_argument("--data", default="data/processed")
+    mr.add_argument("--registry", required=True)
+    mr.set_defaults(fn=cmd_method_report)
     pc = sub.add_parser("peft-check", help="the run's LoRA path (get_peft_model) on a tiny CPU model, no download")
     pc.add_argument("--config", required=True)
     pc.set_defaults(fn=cmd_peft_check)
@@ -367,12 +414,14 @@ def build_parser() -> argparse.ArgumentParser:
     bu.add_argument("--out", required=True)
     bu.add_argument("--prefix", default="n21", help="the zip's single top-level folder (n31 for N3.1)")
     bu.set_defaults(fn=cmd_bundle)
-    la = sub.add_parser("land", help="validate a Kaggle results zip (untrusted) and land it in results/n21 or n31")
-    la.add_argument("zip", help="n21_results.zip or n31_results.zip from the Kaggle Output panel")
-    la.add_argument("--node", choices=("N2.1", "N3.1"), default="N2.1")
+    la = sub.add_parser("land", help="validate a Kaggle results zip (untrusted) and land it in results/n21, n31 or "
+                                     "n41")
+    la.add_argument("zip", help="n21_results.zip, n31_results.zip or n41_results.zip from the Kaggle Output panel")
+    la.add_argument("--node", choices=("N2.1", "N3.1", "N4.1"), default="N2.1")
     la.add_argument("--repo", default=str(ROOT), help="the train-to-serve checkout (default: this one)")
     la.add_argument("--tag", default="t2s-n21-v3", help="the tag the notebook ran (its commit and prereg are the "
-                                                         "truth; with --node N3.1 the default is t2s-n31-v1)")
+                                                         "truth; with --node N3.1 the default is t2s-n31-v1, "
+                                                         "with N4.1 t2s-n41-v1)")
     la.set_defaults(fn=cmd_land)
     gt = sub.add_parser("gold-timing", help="gold exclusions and timing on this machine")
     gt.add_argument("--data", default="data/processed")

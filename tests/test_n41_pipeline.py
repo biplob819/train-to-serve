@@ -55,8 +55,9 @@ def test_n41_pipeline_end_to_end_on_cpu(run):
     cl, cq = train.load_config(run["cl"]), train.load_config(run["cq"])
     assert methods.check(run["results"], cl, cq, criteria=None, target_loss=None) == []
     assert set(rep["runs"]) == {"run-lora", "run-qlora"} and set(rep["quality"]) == {"base", "run-lora", "run-qlora"}
-    for k in ("memory_ratio", "speed_ratio", "exec_acc_diff", "exec_acc_diff_ci"):
+    for k in ("speed_ratio", "whole_run_speed_ratio", "wall_ratio", "exec_acc_diff", "exec_acc_diff_ci"):
         assert rep["qlora_vs_lora"][k] is not None, k
+    assert rep["qlora_vs_lora"]["memory_ratio"] is None, "no CUDA memory on the CPU: no ratio is made up"
 
 
 def test_the_qlora_run_records_its_method_and_that_its_cpu_base_is_not_4bit(run):

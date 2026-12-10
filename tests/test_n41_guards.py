@@ -60,7 +60,7 @@ def test_a_prereg_without_amendment_2_refuses_every_n41_run(tmp_path):
 
 def test_the_draft_pasted_unfilled_is_refused(tmp_path):
     problems = guards.n41_prereg_problems(_cfgs(), _root(tmp_path, UNFILLED))
-    assert len([p for p in problems if "OWNER TO SET" in p]) == len(SLOTS)
+    assert len([p for p in problems if "N4.1 amendment slot" in p and "OWNER TO SET" in p]) == len(SLOTS)
 
 
 def test_a_filled_amendment_that_agrees_with_the_configs_passes(tmp_path):
@@ -191,7 +191,7 @@ def _no_model(monkeypatch):
     monkeypatch.setattr(transformers.AutoConfig, "from_pretrained", boom)
 
 
-def test_t2s_train_quant_check_and_method_report_refuse_without_loading_anything(monkeypatch, tmp_path):
+def test_t2s_train_generate_quant_check_and_method_report_refuse_without_loading_anything(monkeypatch, tmp_path):
     _no_model(monkeypatch)
     monkeypatch.setattr(guards, "ROOT", _root(tmp_path / "prereg", None))
     monkeypatch.setattr(cli.data, "read_prepared", lambda path: GOOD)
@@ -199,6 +199,8 @@ def test_t2s_train_quant_check_and_method_report_refuse_without_loading_anything
     for argv in (["train", "--config", str(h.CFG_QLORA), "--data", "d", "--out", str(out)],
                  ["train", "--config", str(h.CFG_LORA), "--prereg", "n41", "--data", "d", "--out", str(out)],
                  ["quant-check", "--config", str(h.CFG_QLORA), "--out", str(tmp_path / "q.json")],
+                 ["generate", "--config", str(h.CFG_LORA), "--prereg", "n41", "--data", "d", "--results",
+                  str(tmp_path / "r"), "--engine", "vllm", "--pass", "base"],
                  ["method-report", "--results", str(tmp_path / "r"), "--config-lora", str(h.CFG_LORA),
                   "--config-qlora", str(h.CFG_QLORA), "--data", "d", "--registry", str(tmp_path / "reg.sqlite")]):
         with pytest.raises(guards.RefusedRun, match="Amendment 2"):

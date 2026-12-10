@@ -156,6 +156,25 @@ def write_train_outputs(results: Path, label: str, res: train.TrainResult, regis
                                           "gpu_sampler_errors": sampler.errors if errors is None else errors})
 
 
+def score_label(results: Path, label: str, rows: list[dict], gold, seed: int) -> tuple[list[dict], dict]:
+    """Score one pass (eval/<label>/generations.jsonl) against the shared gold outcomes; write its predictions.jsonl
+    and scores.json and return both (N2.1's score_all and N4.1's method report)."""
+    results = Path(results)
+    gens = read_jsonl(results / "eval" / label / "generations.jsonl")
+    if [g["id"] for g in gens] != [r["id"] for r in rows]:
+        raise ValueError(f"{label}: generations do not cover the eval rows in order")
+    s = evaluate.score(rows, [g["prediction"] for g in gens], gold)
+    preds = [{"id": r["id"], "sql_task_type": r.get("sql_task_type", "unknown"),
+              "prediction": g["prediction"], "correct": c, "valid": v,
+              "excluded": s.excluded.get(r["id"]), "pred_error": e}
+             for r, g, c, v, e in zip(rows, gens, s.correct, s.valid, s.pred_error, strict=True)]
+    write_jsonl(results / "eval" / label / "predictions.jsonl", preds)
+    scores = scores_from_predictions(preds, seed)
+    write_json(results / "eval" / label / "scores.json", {"label": label, **scores,
+                                                         "evalkit_version": evaluate.EVALKIT_VERSION})
+    return preds, scores
+
+
 def score_all(cfg: dict, prepared, results: Path, registry: Registry) -> dict:
     """Score every pass under results/eval against one shared set of gold outcomes, then write the promotion
     decision, the repeatability check, the quality rows and the summary."""
@@ -170,18 +189,7 @@ def score_all(cfg: dict, prepared, results: Path, registry: Registry) -> dict:
     preds: dict[str, list[dict]] = {}
     scores: dict[str, dict] = {}
     for label in labels:
-        gens = read_jsonl(results / "eval" / label / "generations.jsonl")
-        if [g["id"] for g in gens] != [r["id"] for r in rows]:
-            raise ValueError(f"{label}: generations do not cover the eval rows in order")
-        s = evaluate.score(rows, [g["prediction"] for g in gens], gold)
-        preds[label] = [{"id": r["id"], "sql_task_type": r.get("sql_task_type", "unknown"),
-                         "prediction": g["prediction"], "correct": c, "valid": v,
-                         "excluded": s.excluded.get(r["id"]), "pred_error": e}
-                        for r, g, c, v, e in zip(rows, gens, s.correct, s.valid, s.pred_error, strict=True)]
-        write_jsonl(results / "eval" / label / "predictions.jsonl", preds[label])
-        scores[label] = scores_from_predictions(preds[label], seed)
-        write_json(results / "eval" / label / "scores.json", {"label": label, **scores[label],
-                                                               "evalkit_version": evaluate.EVALKIT_VERSION})
+        preds[label], scores[label] = score_label(results, label, rows, gold, seed)
     promotion = promotion_from(preds[BASE], preds[ADAPTER], seed)
     write_json(results / "promotion.json", promotion)
     repeat = repeatability_from(preds[ADAPTER], preds[RERUN])
