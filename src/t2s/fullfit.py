@@ -104,7 +104,6 @@ def probe(cfg: dict, prepared) -> dict:
                 "model": cfg["model"]["name"], "model_revision": cfg["model"].get("revision"),
                 "dtype": cfg["model"]["dtype"], "optimizer": cfg["full"]["optimizer"],
                 "fused": cfg["full"]["fused"], "lr": float(t["lr"]), "fp16": bool(t.get("fp16")),
-                "gradient_checkpointing": bool(t.get("gradient_checkpointing")),
                 "versions": {k: train._version(k) for k in ("torch", "transformers")}})
     if not cuda and cfg["simulated"] is False:
         rep["problems"].append("CUDA is not available: a measured probe runs on the T4")
@@ -123,9 +122,10 @@ def probe(cfg: dict, prepared) -> dict:
         base, tok = train.build_base(cfg)
         for p in base.parameters():
             p.requires_grad_(True)
-        if rep["gradient_checkpointing"]:
+        if t.get("gradient_checkpointing"):
             base.config.use_cache = False
             base.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        rep["gradient_checkpointing"] = bool(getattr(base, "is_gradient_checkpointing", False))  # what the model has
         model = base.to(device)
         params = [p for p in model.parameters() if p.requires_grad]
         rep["params"] = sum(p.numel() for p in model.parameters())

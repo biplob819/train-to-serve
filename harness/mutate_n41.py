@@ -20,17 +20,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mutate_n31 import Break, _b, _off, _span, _without, main  # noqa: E402
 
-QUANT_T, G_T, M_T, P_T, NB_T, L_T = (
+QUANT_T, G_T, M_T, P_T, NB_T, L_T, FF_T = (
     "tests/test_n41_quant.py", "tests/test_n41_guards.py", "tests/test_n41_methods.py", "tests/test_n41_pipeline.py",
-    "tests/test_n41_notebook.py", "tests/test_n41_land.py")
+    "tests/test_n41_notebook.py", "tests/test_n41_land.py", "tests/test_n41_fullfit.py")
 TR, G, M, CLI, L, D = ("src/t2s/train.py", "src/t2s/guards.py", "src/t2s/methods.py", "src/t2s/cli.py",
                        "src/t2s/land_n41.py", "src/t2s/dist.py")
 NB = "notebooks/kaggle/n41_lora_vs_qlora.ipynb"
+FF = "src/t2s/fullfit.py"
 
 # The tests' own lists (L-18), repeated here so a key dropped from the code's list is still broken one at a time.
 QUANT_BNB_KEYS = ["load_in_4bit", "bnb_4bit_quant_type", "bnb_4bit_use_double_quant", "bnb_4bit_compute_dtype"]
 N41_SLOTS = ["Methods", "Model", "QLoRA recipe", "Global batch", "Steps", "LoRA baseline", "Repeats", "Eval",
-             "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Kaggle hours"]
+             "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Full fine-tune", "Kaggle hours"]
+FULL_KEYS = ["optimizer", "fused"]
+FIT_TOP_FILE = "full_fit.json"
 METHOD_KEYS = ["method", "quant", "prereg_amendment", "train.time_budget_s"]
 ENGINE_KEYS = ["engine_version", "engine_args", "sampling"]
 SESSION_KEYS = ["provider", "tag", "commit", "prereg_sha256", "failed_step", "error", "gpus", "driver_cuda",
@@ -210,11 +213,13 @@ def breaks() -> list[Break]:
     for k in KERNEL_PACKAGES:
         add(_b(f"L-kernel-{k}", L, pk, _without(pk, k), L_T))
     for k, text in (("method", '("method", cfg["method"]), '), ("quant", '("quant", train.quantization_kwargs(cfg)), '),
-                    ("quantized", ', ("quantized", q)'), ("qc-ok", '("ok", True), '),
-                    ("qc-problems", '("problems", []), '), ("qc-cuda", '("cuda", True), '),
+                    ("quantized", ', ("quantized", q)'),
                     ("qc-quantized", '("quantized", True),'),
                     ("qc-quant", ',\n                      ("quant", train.quantization_kwargs(expect.cfg_qlora))')):
         add(_b(f"L-key-{k}", L, text, "", L_T))
+    qc = '    for key, want in (("ok", True), ("problems", []), ("cuda", True), ("quantized", True),'
+    for k, text in (("qc-ok", '("ok", True), '), ("qc-problems", '("problems", []), '), ("qc-cuda", '("cuda", True), ')):
+        add(_b(f"L-key-{k}", L, qc, qc.replace(text, "", 1), L_T))
     add(_b("L-method-run-called", L, "               + _method_run_problems(lab, ts, cfgs[lab]))", "               )",
            L_T))
     add(_b("L-n31-run-called", L, "lambda lab=lab, ts=ts: n31._run_problems(lab, ts, cfgs[lab], expect)",
@@ -223,7 +228,7 @@ def breaks() -> list[Break]:
                               "written_by)", "        pass", L_T))
     add(_b("L-by-smoke", L, '"smoke.json": "vllm-smoke", ', "", L_T))
     add(_b("L-by-registry", L, '"registry.sqlite": "train-lora",', "", L_T))
-    add(_b("L-by-methods", L, ', "methods.json": "report"}', "}", L_T))
+    add(_b("L-by-methods", L, ', "methods.json": "report",', ",", L_T))
     add(_b("L-by-predictions", L, '"predictions.jsonl": "report"', '"predictions.jsonl": "generate"', L_T))
     add(_b("L-run-step", L, 'RUN_STEP = {LORA: "train-lora", QLORA: "train-qlora"}',
            'RUN_STEP = {LORA: "train-lora", QLORA: "train-lora"}', L_T))
@@ -257,7 +262,10 @@ def breaks() -> list[Break]:
     for key, old, new in (("one-gpu", r'CUDA_VISIBLE_DEVICES\"] = \"0\"', r'CUDA_VISIBLE_DEVICES\"] = \"0,1\"'),
                           ("clone-outside", r'CLONE_DIR = \"/tmp/t2s-clone\"', r'CLONE_DIR = \"/kaggle/working\"'),
                           ("prereg-sha", "assert got == PREREG_SHA256", "assert got or PREREG_SHA256"),
-                          ("prereg-unset", "PREREG_SHA256 = None", 'PREREG_SHA256 = \\"0\\"'),
+                          ("prereg-pinned", "PREREG_SHA256 = \\\"4a0f6a76", "PREREG_SHA256 = \\\"0a0f6a76"),
+                          ("full-fit-config", "-m t2s full-fit --config configs/train/fullfit_0p5b.yaml",
+                           "-m t2s full-fit --config configs/train/lora_1gpu.yaml"),
+                          ("budget-full-fit", r'\"full-fit\": 15', r'\"full-fit\": 30'),
                           ("omp-one", r'OMP_NUM_THREADS\"] = \"1\"', r'OMP_NUM_THREADS\"] = \"4\"'),
                           ("bnb-no-deps", r'-m pip install -q --no-deps \"{BNB_SPEC}\"', r'-m pip install -q \"{BNB_SPEC}\"'),
                           ("quant-check", "-m t2s quant-check --config configs/train/qlora_1gpu.yaml --out "
@@ -275,6 +283,98 @@ def breaks() -> list[Break]:
                           ("budget-qlora", r'\"train-qlora\": 190', r'\"train-qlora\": 160'),
                           ("shared-runner", "seen |= _descendants(p.pid)", "seen |= set()")):
         add(_b(f"N-{key}", NB, old, new, NB_T))
+    out += _fullfit_breaks()
+    return out
+
+
+def _fullfit_breaks() -> list[Break]:
+    """The full fine-tune memory-fit probe (D-19): its loader, the probe, its guard, its command and its landing."""
+    out: list[Break] = []
+    add = out.append
+    out += _offs(FF, (FF_T,), "FF", {
+        "simulated": '    if not isinstance(cfg.get("simulated"), bool):',
+        "method": '    if cfg.get("method") != "full":',
+        "lora": '    if cfg.get("lora") is not None:',
+        "quant": '    if "quant" in cfg:',
+        "gpus": '    if int(cfg.get("gpus", 0)) != 1:',
+        "backend": '    if cfg.get("dist_backend") != "none":',
+        "dtype": '    if cfg["model"].get("dtype") != "float32":',
+        "full-block": "    if not isinstance(full, dict):",
+        "full-missing": "    if missing:\n        raise ValueError(f\"{path}: the `full` block",
+        "full-unknown": "    if unknown:\n        raise ValueError(f\"{path}: unknown `full` keys",
+        "optimizer": '    if full["optimizer"] not in OPTIMIZERS:',
+        "fused-bool": '    if not isinstance(full["fused"], bool):',
+        "no-cuda": '    if not cuda and cfg["simulated"] is False:',
+        "checkpointing": '        if t.get("gradient_checkpointing"):',
+        "finite": "        if not bool(torch.isfinite(loss.detach()).all()):",
+        "states": '        if rep["optimizer_states"] != rep["trainable_tensors"]:',
+    })
+    fk = _span(FF, "FULL_KEYS = (", ")")
+    for k in FULL_KEYS:
+        add(_b(f"FF-full-key-{k}", FF, fk, _without(fk, k), FF_T))
+    for key, old, new in (
+            ("opt-lr", 'lr=float(cfg["train"]["lr"])', "lr=1e-3"),
+            ("opt-fused", 'fused=bool(cfg["full"]["fused"])', "fused=False"),
+            ("trainable", "            p.requires_grad_(True)", "            p.requires_grad_(p.ndim > 1)"),
+            ("longest", 'train.longest_micro_batch(examples, int(t["micro_batch"]))', 'examples[: int(t["micro_batch"])]'),
+            ("oom-caught", "    except torch.cuda.OutOfMemoryError as exc:", "    except MemoryError as exc:"),
+            ("oom-stage", '"oom_stage": stage,', '"oom_stage": "load",'),
+            ("stage-forward", '        stage = "forward"\n', ""),
+            ("stage-backward", '        stage = "backward"\n', ""),
+            ("stage-step", '        stage = "optimizer step"\n', ""),
+            ("step-runs", "        _step(opt)\n", ""),
+            ("fits-problems", '        rep["fits"] = None if rep["problems"] else True', '        rep["fits"] = True'),
+            ("ok", '    rep["ok"] = not rep["problems"]\n    rep["wall_s"]', '    rep["ok"] = True\n    rep["wall_s"]'),
+            ("judged", '"judged": False,', '"judged": None,')):
+        add(_b(f"FF-{key}", FF, old, new, FF_T))
+    # the guard and the command
+    out += _offs(G, (FF_T,), "G-ff", {
+        "probe-word": '        if _names(value, "memory-fit probe") is not True:',
+        "model": '        if not re.search(rf"{re.escape(name)}(?![\\w.-])", value):',
+        "revision": "        if not rev or rev not in value:",
+        "refuse": '    if problems:\n        raise RefusedRun("measured full-fit probe refused: "',
+    })
+    add(_b("G-ff-amendment", G, "    problems = n41_prereg_problems([], root)", "    problems = []", FF_T))
+    add(_b("G-ff-data", G, "    return problems + [p for p in data if p not in problems]", "    return problems", FF_T))
+    add(_b("G-ff-simulated", G, '    if cfg.get("simulated") is not False:\n        return\n    problems = fullfit_problems',
+           '    if True:\n        return\n    problems = fullfit_problems', FF_T))
+    add(_b("C-ff-guard", CLI, "    guards.check_fullfit(cfg, prepared)\n", "", FF_T))
+    add(_b("C-ff-exit", CLI, '"peak_mem_alloc_mb_step")}))\n    return 0 if report["ok"] else 1',
+           '"peak_mem_alloc_mb_step")}))\n    return 0', FF_T))
+    # the landing
+    tf = _span(L, "TOP_FILES = (", ")")
+    add(_b("L-ff-top-file", L, tf, _without(tf, FIT_TOP_FILE), L_T))
+    fs = _span(L, "FAILABLE_STEPS = (", ")")
+    add(_b("L-ff-failable", L, fs, _without(fs, "full-fit"), L_T))
+    add(_b("L-ff-written-by", L, ', "full_fit.json": "full-fit"}', "}", L_T))
+    add(_b("L-ff-checked", L, ',\n                             ("full_fit.json", "full-fit", _full_fit_problems))', ")",
+           L_T))
+    add(_b("L-ff-keys", L, '    p = [f"{w} has no {k}" for k in fullfit.REPORT_KEYS if k not in d]', "    p = []", L_T))
+    lines = {
+        "a": '    for key, want in (("ok", True), ("problems", []), ("simulated", False), ("cuda", True), ("judged", False),',
+        "b": '                      ("model", f["model"]["name"]), ("model_revision", f["model"].get("revision")),',
+        "c": '                      ("dtype", f["model"]["dtype"]), ("batch", int(f["train"]["micro_batch"])),',
+        "d": '                      ("optimizer", f["full"]["optimizer"]), ("fused", f["full"]["fused"]),',
+    }
+    import re as _re
+    for line in lines.values():
+        for m in _re.finditer(r'\("(\w+)", [^()]*(?:\([^()]*\)[^()]*)*\), ?', line):
+            add(_b(f"L-ff-want-{m.group(1)}", L, line, line.replace(m.group(0), "", 1), L_T))
+    add(_b("L-ff-want-lr", L, '                      ("lr", float(f["train"]["lr"]))):', "                      ):", L_T))
+    out += _offs(L, (L_T,), "L-ff", {
+        "fits-bool": "    if not isinstance(fits, bool):\n        return [*p, f\"{w} fits is",
+        "oom-none": '        if d.get("oom_stage") is not None:',
+        "fwd-bwd": "        if not (_num(fb) and fb > 0):",
+        "step": "        if not (_num(st) and st > 0):",
+        "order": "        elif _num(fb) and fb > st:",
+        "states": '        if not (_num(n) and n > 0 and n == d.get("trainable_tensors")):',
+        "stage": '        if d.get("oom_stage") not in fullfit.STAGES:',
+        "error": '        if not (isinstance(d.get("error"), str) and d["error"].strip()):',
+    })
+    add(_b("L-ff-gpu", L, '    if "gpu_name" in d and not (', "    if False and not (", L_T))
+    add(_b("L-ff-trainable", L, '    if "trainable_params" in d and not (', "    if False and not (", L_T))
+    add(_b("L-ff-row", L, "        what += f\"; full fine-tune probe ({facts['full_fit_model']}): {verdict}, not judged\"",
+           "        pass", L_T))
     return out
 
 
