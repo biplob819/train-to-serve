@@ -1,6 +1,47 @@
 # N3.1 run state
 
-**Now:** the fixes from the pre-run review of `t2s-n31-v1` (NOT READY: B1, M1 and minors 2, 3 and 5) are built. The re-check came back READY; its one new minor (PID identity) is fixed, and the local tag `t2s-n31-v1` has been moved to that commit. It was never pushed. Next: once the review confirms this commit, D-16's standing go covers pushing main and the tag, then one saved Kaggle version (Save Version → Save & Run All). No Kaggle time spent.
+**Now:** the measured run is landed in results/n31 by `t2s land --node N3.1`, with every landing check passing (tag `t2s-n31-v1` at 342ef01, prereg sha256 cbdf5388…, data hash, both summaries, the GPU samples from each GPU, the registry, dist_check.json, and scaling.json recomputed). The run: Kaggle free tier, kernel biplob819/train-to-serve-n31-lora-2gpu version 1, pushed 2026-12-10T03:35:35Z, 1.685 session hours on 2x T4. Results below. TS-03's contract proof now passes on the committed files. The row stays `building` until a fresh verifier pass.
+
+## Result (published as preregistered)
+- **Scaling efficiency (TS-03; the prereg's threshold, applied as D-15 says): PASS.** Steady-state E = R_2 / (2 x R_1) = 1,129.93 / (2 x 665.23) = **0.849** against the threshold of at least 0.70. Over the whole run (warm-up included), E is 0.851. `comparable: true` with no problems: same global batch (16), same 1,000 steps and 25-step probe, and an identical non-pad and padded token count at every one of the 1,000 steps (2,413,044 non-pad tokens in each run).
+
+| | run-2gpu (DDP, 2x T4) | run-1gpu (1x T4) |
+| --- | --- | --- |
+| run id | 20261210T033926-0ea91e41 | 20261210T041612-2ebf1fba |
+| micro-batch x accumulation x GPUs | 8 x 1 x 2 | 8 x 2 x 1 |
+| steady non-pad tokens/s (steps 26-1,000) | 1,129.93 | 665.23 |
+| whole-run non-pad tokens/s | 1,131.21 | 664.57 |
+| steady padded tokens/s | 1,893.53 | 1,114.80 |
+| samples/s | 7.50 | 4.41 |
+| steady s/step | 2.136 | 3.628 |
+| training wall time | 2,133 s (35.6 min) | 3,631 s (60.5 min) |
+| device-hours (wall x GPUs) | 1.19 | 1.01 |
+| peak allocated per GPU (MB) | 10,730 / 10,730 | 10,730 |
+| peak reserved per GPU (MB) | 13,572 / 13,628 | 13,946 |
+| memory probe peak (MB) | 10,507 on each rank | 10,507 |
+| time to target loss (trailing 50-step mean at or below 0.2125; reported, not judged) | step 623, 1,324 s, 0.74 device-h | step 623, 2,261 s, 0.63 device-h |
+| final 50-step mean loss | 0.2025 | 0.2024 |
+
+- **What 2 GPUs bought:** 1.70x the 1-GPU rate, so 1.71x faster in wall time to the target loss, for 17% more device-hours (1.19 against 1.01 for the 1,000 steps; 0.74 against 0.63 to the target).
+- **dist-check (before training):** NCCL 2.28.9, P2P access between the two T4s true, DDP wrapper on both ranks, and the LoRA weights bit-identical after 2 steps. An all-reduce of the run's 18,464,768 fp32 LoRA gradients (73.9 MB) took a median 18.3 ms (bus bandwidth 4.04 GB/s). Even with no overlap, that alone would allow E up to 0.990. The measured 0.849 shows that most of the loss is elsewhere, not in the gradient sync. Which part was not measured.
+- **Cross-session check (reported, not judged):** R_1 = 665.23 against N2.1 run-a's 659.82 (20261209T074609-54498612), a ratio of 1.008. N2.1 counted at the collator, and run-a ran without `OMP_NUM_THREADS=1`.
+- **Every rank** recorded `omp_num_threads` "1" and one torch thread. Session: pid_max 4194304, kernel torch 2.11.0+cu130, transformers 5.20.2, peft 0.21.2, accelerate 1.15.0, torchao 0.10.0 removed. Step minutes: setup 0.91, dist-check 0.45, prep 0.61, train-2gpu 37.26, train-1gpu 61.68, scaling 0.14.
+- **Adapters (weights, never in git):** n31_adapters.zip, sha256 946fc2bc12ff96c0c2888e9309262278f1cb010c55d066eb2cf9a71839c4b144, kept outside the repo as N2.1's were. Adapter sha256: run-2gpu f5e2d0ef…22d8e, run-1gpu ec221bb9…80eb5 (in full in the summaries and the landing report). The 2-GPU adapter is not evaluated in N3.1 (D-15, OD-7 a); it is kept for N5.1.
+- **Limits:**
+  - one run of each (D-15, OD-6 a), so there is no spread;
+  - one GPU type: 2x T4 on PCIe with no NVLink, on one Kaggle host;
+  - one model (Qwen2.5-1.5B-Instruct at 989aa798), with LoRA only;
+  - DDP only (D-15): FSDP and ZeRO were not run;
+  - the steady window (steps 26 to 1,000) includes the checkpoint saves at steps 250, 500 and 750 in both runs, as in N2.1;
+  - the losses do not match bit for bit: the per-step mean difference is 0.00098, the largest is 0.035, and 2 of 1,000 steps are identical. LoRA dropout is the main cause (spec.md, "For the write-up"). Comparability rests on the identical per-step tokens.
+- **Saved output (L-20 check):** `kaggle kernels files biplob819/train-to-serve-n31-lora-2gpu` returned 88 files over 5 pages (page size 20; every page token followed, and each decoded to a path under `output/n31/`). Every entry is accounted for:
+  - 76 checkpoint files: 4 checkpoints of 9 files for run-1gpu, 4 of 10 for run-2gpu;
+  - 4 dist-check files (a tiny adapter and its registry);
+  - 6 adapter files, 3 per run;
+  - n31_adapters.zip and n31_results.zip.
+
+  There is no `.git` and no `train-to-serve/`. The API lists base names without folders, so the folder of each file comes from the page tokens and the counts.
+
 
 ## History
 - 2026-12-09: node started from main at db2f082 (N2.1 green). CPU experiments on Kaggle's library versions (scratch venv: python 3.13, torch 2.11.0, transformers 5.20.2, peft 0.21.2, accelerate 1.15.0) and on this suite's (spec.md, "DDP, FSDP..."): 2 gloo processes with accumulation 1 and 1 process with accumulation 2 consume the same micro-batches and log bit-identical losses inside an epoch; the Trainer ignores an FSDP config on this CPU and wraps DDP silently; FSDP2 `fully_shard` with a CPU mesh runs a frozen fp16 base with fp32 LoRA.
@@ -35,3 +76,4 @@
   - 3 new breaks. The full pass caught 137 of 137, with 0 survived, 0 errors and 0 timeouts (log `ts-n31/mut-pid-full.log`).
   - The suite gave 1271 passed, 1 skipped in 147 s, and ruff passed.
   - The local tag was moved again; it was never pushed.
+- 2026-12-10: the measured run. Kernel biplob819/train-to-serve-n31-lora-2gpu version 1, pushed 2026-12-10T03:35:35Z from tag `t2s-n31-v1` (342ef01) with the notebook byte-identical to the tag, COMPLETE by 05:21Z: session_hours 1.685, failed_step null. The kernel log has no failure line. Landed with `t2s land --node N3.1`: PASS, full run, every check passing. The contract proof passes on the committed results. Result above.

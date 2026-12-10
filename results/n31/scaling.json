@@ -1,0 +1,91 @@
+{
+  "allreduce_bound": {
+    "allreduce_median_s": 0.018301208000011115,
+    "efficiency_upper_bound": 0.9900124848628624,
+    "label": "estimate: half the 1-GPU step time plus one all-reduce of the LoRA gradients with no overlap; DDP overlaps the sync with the backward pass, so the measured E can be higher",
+    "one_gpu_s_per_step": 3.628214657860513
+  },
+  "comparable": true,
+  "efficiency": 0.849269638723963,
+  "efficiency_whole_run": 0.8510847404321407,
+  "metric": "R_n = non-pad input tokens consumed in steps 26 to 1000, summed over ranks, / seconds from the end of step 25 to the end of training on rank 0's clock; E = R_2 / (2 x R_1), with the same global batch, steps and per-step tokens on both runs",
+  "one": "run-1gpu",
+  "problems": [],
+  "reference": {
+    "counts": "N2.1 collator count (one prefetched micro-batch at each end of the window)",
+    "ratio": 1.0082090901286258,
+    "run_id": "20261209T074609-54498612",
+    "steady_tokens_per_s": 659.8182119893603
+  },
+  "runs": {
+    "run-1gpu": {
+      "device_hours": 1.0086038634374999,
+      "global_batch": 16,
+      "gpu_names": [
+        "Tesla T4"
+      ],
+      "padded_tokens_per_s": 1114.735633507057,
+      "peak_mem_alloc_mb_per_gpu": [
+        10729.71875
+      ],
+      "peak_mem_reserved_mb_per_gpu": [
+        13946.0
+      ],
+      "probe_steps": 25,
+      "run_id": "20261210T041612-2ebf1fba",
+      "samples_per_s": 4.406531251324969,
+      "steady_padded_tokens_per_s": 1114.8001814643071,
+      "steady_s_per_step": 3.628214657860513,
+      "steady_tokens_per_s": 665.2347191600896,
+      "steady_window_s": 3537.509291414,
+      "steps": 1000,
+      "time_to_target": {
+        "step": 623,
+        "wall_s": 2261.441424137
+      },
+      "tokens_per_s": 664.572112301388,
+      "wall_s": 3630.9739083749996,
+      "world_size": 1,
+      "wrapper": "none"
+    },
+    "run-2gpu": {
+      "device_hours": 1.1850804221038889,
+      "global_batch": 16,
+      "gpu_names": [
+        "Tesla T4",
+        "Tesla T4"
+      ],
+      "padded_tokens_per_s": 1897.4689745876228,
+      "peak_mem_alloc_mb_per_gpu": [
+        10730.2080078125,
+        10730.2080078125
+      ],
+      "peak_mem_reserved_mb_per_gpu": [
+        13572.0,
+        13628.0
+      ],
+      "probe_steps": 25,
+      "run_id": "20261210T033926-0ea91e41",
+      "samples_per_s": 7.500663012480054,
+      "steady_padded_tokens_per_s": 1893.531894723201,
+      "steady_s_per_step": 2.1360793394851285,
+      "steady_tokens_per_s": 1129.9272992154526,
+      "steady_window_s": 2082.677355998,
+      "steps": 1000,
+      "time_to_target": {
+        "step": 623,
+        "wall_s": 1324.1447264409999
+      },
+      "tokens_per_s": 1131.2143673929324,
+      "wall_s": 2133.144759787,
+      "world_size": 2,
+      "wrapper": "ddp"
+    }
+  },
+  "simulated": false,
+  "strategy": "ddp",
+  "target_loss": 0.2125,
+  "threshold": 0.7,
+  "two": "run-2gpu",
+  "verdict": "PASS"
+}

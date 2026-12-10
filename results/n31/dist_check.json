@@ -1,0 +1,58 @@
+{
+  "allreduce": {
+    "bus_bandwidth_gb_s": 4.035748459880634,
+    "bytes": 73859072,
+    "dtype": "float32",
+    "elems": 18464768,
+    "max_s": 0.018345589000006157,
+    "median_s": 0.018301208000011115,
+    "min_s": 0.01823555400000032,
+    "sum_ok": true,
+    "timed": 10,
+    "warmup": 3
+  },
+  "backend": "nccl",
+  "lora_params": 18464768,
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "nccl_env": {
+    "NCCL_VERSION": "2.28.3-1"
+  },
+  "nccl_version": "2.28.9",
+  "ok": true,
+  "p2p": true,
+  "problems": [],
+  "ranks": [
+    {
+      "cuda_visible_devices": "0,1",
+      "device": "cuda:0",
+      "gpu_name": "Tesla T4",
+      "local_rank": 0,
+      "rank": 0
+    },
+    {
+      "cuda_visible_devices": "0,1",
+      "device": "cuda:1",
+      "gpu_name": "Tesla T4",
+      "local_rank": 1,
+      "rank": 1
+    }
+  ],
+  "simulated": false,
+  "strategy": "ddp",
+  "train": {
+    "lora_in_sync": true,
+    "lora_sha256": [
+      "3d9714de22a08d9b96cd51fbb6f0a31b3cae3a1ffa53c565021ef54125d491b0",
+      "3d9714de22a08d9b96cd51fbb6f0a31b3cae3a1ffa53c565021ef54125d491b0"
+    ],
+    "steps": 2,
+    "wrapper": "ddp"
+  },
+  "versions": {
+    "peft": "0.21.2",
+    "torch": "2.11.0+cu130",
+    "torch_cuda": "13.0",
+    "transformers": "5.20.2"
+  },
+  "world_size": 2
+}

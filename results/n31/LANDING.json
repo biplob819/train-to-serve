@@ -1,0 +1,34 @@
+{
+  "adapter_sha256": {
+    "run-1gpu": "ec221bb9ed952b6afd4537928c539f412e230df591d939c99ef15fa598180eb5",
+    "run-2gpu": "f5e2d0ef9d3d44ecd4ed2367374224f2bd576c09c5e48db56d2711e3dbe22d8e"
+  },
+  "device_hours": {
+    "run-1gpu": 1.0086038634374999,
+    "run-2gpu": 1.1850804221038889
+  },
+  "driver": "580.178.04",
+  "efficiency": 0.849269638723963,
+  "failed_step": null,
+  "gpus": [
+    "Tesla T4, 580.178.04, 15360 MiB",
+    "Tesla T4, 580.178.04, 15360 MiB"
+  ],
+  "landed_at": "2026-12-10T07:40:12Z",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "prereg_commit": "3a4412603c994ab43f3be71abdeaf72e36149bd9",
+  "prereg_sha256": "cbdf5388b93d508d9f7132915b8cf2bebcf851880a9fef2d177477a631da50fc",
+  "run_ids": {
+    "run-1gpu": "20261210T041612-2ebf1fba",
+    "run-2gpu": "20261210T033926-0ea91e41"
+  },
+  "status": "full",
+  "strategy": "ddp",
+  "tag": "t2s-n31-v1",
+  "tag_commit": "342ef014149dbdd959e0dfa3510b1dd3972cfe57",
+  "tool": "t2s land --node N3.1",
+  "verdict": "PASS",
+  "zip_name": "n31_results.zip",
+  "zip_sha256": "f9084b14bf2d61f9ca2ff664b4f511beabbbef2c41b2826da5a04a11708eee73"
+}

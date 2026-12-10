@@ -1,0 +1,39 @@
+{
+  "provider": "kaggle",
+  "tag": "t2s-n31-v1",
+  "commit": "342ef014149dbdd959e0dfa3510b1dd3972cfe57",
+  "driver_cuda": 13.0,
+  "gpus": [
+    "Tesla T4, 580.178.04, 15360 MiB",
+    "Tesla T4, 580.178.04, 15360 MiB"
+  ],
+  "gpu_topology": "\u001b[4mGPU0\tGPU1\tCPU Affinity\tNUMA Affinity\tGPU NUMA ID\u001b[0m\nGPU0\t X \tPHB\t0-3\t0\t\tN/A\nGPU1\tPHB\t X \t0-3\t0\t\tN/A\n\nLegend:\n\n  X    = Self\n  SYS  = Connection traversing PCIe as well as the SMP interconnect between NUMA nodes (e.g., QPI/UPI)\n  NODE = Connection traversing PCIe as well as the interconnect between PCIe Host Bridges within a NUMA node\n  PHB  = Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)\n  PXB  = Connection traversing multiple PCIe bridges (without traversing the PCIe Host Bridge)\n  PIX  = Connection traversing at most a single PCIe bridge\n  NV#  = Connection traversing a bonded set of # NVLinks",
+  "cuda_visible_devices": "0,1",
+  "cuda_device_order": "PCI_BUS_ID",
+  "kernel_python": "3.13.16",
+  "kernel_packages": {
+    "torch": "2.11.0+cu130",
+    "transformers": "5.20.2",
+    "peft": "0.21.2",
+    "accelerate": "1.15.0",
+    "datasets": "4.8.5",
+    "torchao_removed": "0.10.0"
+  },
+  "sqlite": "3.45.1",
+  "cpu": "1 vCPU, x86_64",
+  "steps_min": {
+    "setup": 0.91,
+    "dist-check": 0.45,
+    "prep": 0.61,
+    "train-2gpu": 37.26,
+    "train-1gpu": 61.68,
+    "scaling": 0.14
+  },
+  "prereg_sha256": "cbdf5388b93d508d9f7132915b8cf2bebcf851880a9fef2d177477a631da50fc",
+  "pid_max": 4194304,
+  "failed_step": null,
+  "error": null,
+  "error_tail": null,
+  "session_hours": 1.685,
+  "finished_at": "2026-12-10T05:16:55Z"
+}
