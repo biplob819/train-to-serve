@@ -1,0 +1,53 @@
+{
+  "provider": "kaggle",
+  "tag": "t2s-n41-v1",
+  "commit": "5d7787e591a7af12dd1a1e93d1e8efe1c32760c2",
+  "engine": "vllm",
+  "vllm_spec": "vllm==0.34.0",
+  "bnb_spec": "bitsandbytes==0.50.2",
+  "driver_cuda": 13.0,
+  "gpus": [
+    "Tesla T4, 580.178.04, 15360 MiB",
+    "Tesla T4, 580.178.04, 15360 MiB"
+  ],
+  "cuda_visible_devices": "0",
+  "cuda_device_order": "PCI_BUS_ID",
+  "kernel_python": "3.13.16",
+  "kernel_packages": {
+    "torch": "2.11.0+cu130",
+    "transformers": "5.20.2",
+    "peft": "0.21.2",
+    "accelerate": "1.15.0",
+    "datasets": "4.8.5",
+    "bitsandbytes": "0.50.2",
+    "torchao_removed": "0.10.0"
+  },
+  "sqlite": "3.45.1",
+  "vllm": "0.34.0 2.14.0+cu130 13.0",
+  "cpu_count": 4,
+  "cpu_affinity": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "x86_64",
+  "steps_min": {
+    "setup": 3.3,
+    "vllm-smoke": 3.14,
+    "prep": 0.66,
+    "train-qlora": 82.09,
+    "train-lora": 66.98,
+    "generate": 12.62,
+    "report": 0.56,
+    "full-fit": 1.17
+  },
+  "prereg_sha256": "4a0f6a768176c42dcf8b439b00353ce23e99222ec7de8d2d06d8d433ccf20246",
+  "pid_max": 4194304,
+  "failed_step": null,
+  "full_fit_error": null,
+  "error": null,
+  "error_tail": null,
+  "session_hours": 2.844,
+  "finished_at": "2026-12-10T18:10:06Z"
+}

@@ -1,0 +1,44 @@
+{
+  "adapter": "/kaggle/working/n41/run-qlora/adapter",
+  "adapter_sha256": "b8a764f6fabb5438777f33731b52fc24dfd9e0e60ba9cb57b0bbe00608d9a5d0",
+  "engine": "vllm",
+  "engine_args": {
+    "dtype": "float16",
+    "enable_lora": true,
+    "enable_prefix_caching": false,
+    "enforce_eager": false,
+    "generation_config": "vllm",
+    "gpu_memory_utilization": 0.85,
+    "max_lora_rank": 16,
+    "max_loras": 1,
+    "max_model_len": 1024,
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "seed": 0,
+    "tensor_parallel_size": 1,
+    "tokenizer_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
+  },
+  "engine_version": "0.34.0",
+  "label": "run-qlora",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "n": 3579,
+  "prompt_template": "### Schema\n{sql_context}\n### Question\n{sql_prompt}\n### SQLite\n",
+  "sampling": {
+    "max_tokens": 256,
+    "repetition_penalty": 1.0,
+    "seed": 0,
+    "stop": [
+      "###"
+    ],
+    "stop_token_ids": [
+      151643,
+      151645
+    ],
+    "temperature": 0.0,
+    "top_p": 1.0
+  },
+  "simulated": false,
+  "style": "raw",
+  "wall_s": 248.9872269309999
+}

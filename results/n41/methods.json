@@ -1,0 +1,206 @@
+{
+  "comparable": true,
+  "criteria": {
+    "memory": null,
+    "quality": {
+      "ci_margin": 2.0,
+      "point_margin": null,
+      "promotion": true
+    },
+    "speed": null
+  },
+  "eval_seed": 0,
+  "metric": "speed: steady tokens/s = non-pad input tokens consumed after the probe step / seconds after it (N3.1's R_1); memory: peak allocated CUDA memory over the run; quality: execution accuracy on the held-out set, QLoRA minus LoRA with a 95% paired bootstrap CI",
+  "problems": [],
+  "qlora_vs_lora": {
+    "exec_acc_diff": -0.698519139,
+    "exec_acc_diff_ci": [
+      -1.397038279,
+      0.0
+    ],
+    "memory_ratio": 0.9423685601614674,
+    "memory_saving_mb": 618.369140625,
+    "n_paired": 3579,
+    "probe_ratio": 0.9412075624824746,
+    "reserved_ratio": 1.048329270041589,
+    "speed_ratio": 0.8142356820375798,
+    "valid_sql_diff": -0.223526125,
+    "wall_ratio": 1.227816824955232,
+    "whole_run_speed_ratio": 0.8144537358302296
+  },
+  "quality": {
+    "base": {
+      "exec_acc": 62.75495948588991,
+      "exec_acc_ci": [
+        61.106454317,
+        64.263760827
+      ],
+      "n": 3579,
+      "n_excluded": 0,
+      "valid_sql_rate": 94.5794914780665,
+      "valid_sql_rate_ci": [
+        93.797150042,
+        95.306649902
+      ]
+    },
+    "run-lora": {
+      "exec_acc": 70.7180776753283,
+      "exec_acc_ci": [
+        69.153394803,
+        72.198938251
+      ],
+      "n": 3579,
+      "n_excluded": 0,
+      "valid_sql_rate": 95.36183291422185,
+      "valid_sql_rate_ci": [
+        94.663313775,
+        96.032411288
+      ]
+    },
+    "run-qlora": {
+      "exec_acc": 70.01955853590388,
+      "exec_acc_ci": [
+        68.510757195,
+        71.500419111
+      ],
+      "n": 3579,
+      "n_excluded": 0,
+      "valid_sql_rate": 95.13830678960603,
+      "valid_sql_rate_ci": [
+        94.411846885,
+        95.808885163
+      ]
+    }
+  },
+  "runs": {
+    "run-lora": {
+      "adapter_size_mb": 70.48712921142578,
+      "device_hours": 1.0973354840705556,
+      "final_loss": 0.2023576258122921,
+      "global_batch": 16,
+      "gpu_names": [
+        "Tesla T4"
+      ],
+      "linear4bit_modules": 0,
+      "memory_probe_peak_mb": 10507.2041015625,
+      "method": "lora",
+      "padded_tokens_per_s": 1024.5970197700958,
+      "peak_mem_alloc_mb_per_gpu": [
+        10729.71875
+      ],
+      "peak_mem_reserved_mb_per_gpu": [
+        13946.0
+      ],
+      "probe_steps": 25,
+      "quant": null,
+      "quantized": false,
+      "run_id": "20261210T164948-f0f568ac",
+      "samples_per_s": 4.050214823964154,
+      "steady_padded_tokens_per_s": 1024.5891680497475,
+      "steady_s_per_step": 3.94766457142359,
+      "steady_tokens_per_s": 611.4031005688945,
+      "steady_window_s": 3848.9729571380003,
+      "steps": 1000,
+      "time_to_target": {
+        "step": 623,
+        "wall_s": 2458.543152997
+      },
+      "tokens_per_s": 610.8341612298599,
+      "trainable_params": 18464768,
+      "wall_s": 3950.407742654,
+      "world_size": 1,
+      "wrapper": "none"
+    },
+    "run-qlora": {
+      "adapter_size_mb": 70.48712921142578,
+      "device_hours": 1.3473269699622221,
+      "final_loss": 0.20307791605591774,
+      "global_batch": 16,
+      "gpu_names": [
+        "Tesla T4"
+      ],
+      "linear4bit_modules": 196,
+      "memory_probe_peak_mb": 9889.4599609375,
+      "method": "qlora",
+      "padded_tokens_per_s": 834.4868704722744,
+      "peak_mem_alloc_mb_per_gpu": [
+        10111.349609375
+      ],
+      "peak_mem_reserved_mb_per_gpu": [
+        14620.0
+      ],
+      "probe_steps": 25,
+      "quant": {
+        "bnb_4bit_compute_dtype": "float16",
+        "bnb_4bit_quant_type": "nf4",
+        "bnb_4bit_use_double_quant": true,
+        "load_in_4bit": true
+      },
+      "quantized": true,
+      "run_id": "20261210T152749-79ee4740",
+      "samples_per_s": 3.2987125942925815,
+      "steady_padded_tokens_per_s": 834.2570600553026,
+      "steady_s_per_step": 4.848307017870769,
+      "steady_tokens_per_s": 497.8262205916048,
+      "steady_window_s": 4727.099342424,
+      "steps": 1000,
+      "time_to_target": {
+        "step": 641,
+        "wall_s": 3106.9938139529995
+      },
+      "tokens_per_s": 497.4961645863842,
+      "trainable_params": 18464768,
+      "wall_s": 4850.377091863999,
+      "world_size": 1,
+      "wrapper": "none"
+    }
+  },
+  "simulated": false,
+  "target_loss": 0.2125,
+  "verdict": "PASS",
+  "verdicts": {
+    "memory": {
+      "criterion": null,
+      "judged": false,
+      "pass": null,
+      "value": 0.9423685601614674
+    },
+    "quality": {
+      "checks": {
+        "ci_lower_bound": true,
+        "promotion_vs_base": true
+      },
+      "criterion": {
+        "ci_margin": 2.0,
+        "point_margin": null,
+        "promotion": true
+      },
+      "judged": true,
+      "pass": true
+    },
+    "speed": {
+      "criterion": null,
+      "judged": false,
+      "pass": null,
+      "value": 0.8142356820375798
+    }
+  },
+  "vs_base": {
+    "run-lora": {
+      "ci_high": 9.304274937,
+      "ci_low": 6.649902207,
+      "failed": [],
+      "gain": 7.963118189,
+      "promote": true,
+      "valid_drop": -0.782341436
+    },
+    "run-qlora": {
+      "ci_high": 8.577815032,
+      "ci_low": 5.951383068,
+      "failed": [],
+      "gain": 7.26459905,
+      "promote": true,
+      "valid_drop": -0.558815312
+    }
+  }
+}

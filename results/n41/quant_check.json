@@ -1,0 +1,25 @@
+{
+  "cuda": true,
+  "linear4bit_modules": 196,
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "ok": true,
+  "peak_mem_alloc_mb": 2314.3486328125,
+  "problems": [],
+  "quant": {
+    "bnb_4bit_compute_dtype": "float16",
+    "bnb_4bit_quant_type": "nf4",
+    "bnb_4bit_use_double_quant": true,
+    "load_in_4bit": true
+  },
+  "quantized": true,
+  "trainable_params": 18464768,
+  "versions": {
+    "bitsandbytes": "0.50.2",
+    "peft": "0.21.2",
+    "torch": "2.11.0+cu130",
+    "torchao": null,
+    "transformers": "5.20.2"
+  },
+  "wall_s": 27.78
+}
