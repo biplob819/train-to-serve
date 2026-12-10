@@ -476,6 +476,13 @@ elif "scaling-report" in args:
             "GIT_CONFIG_VALUE_0": "https://github.com/biplob819/train-to-serve", "PY": str(py)}
 
 
+def n31_prereg() -> str:
+    """docs/prereg.md as it was at N3.1's tag t2s-n31-v1: the committed file with N4.1's Amendment 2 (added after
+    the N3.1 run, D-18) cut off. Its sha256 is the one the N3.1 notebook pins."""
+    text = (ROOT / "docs" / "prereg.md").read_text()
+    return text.split("\n## Amendment 2: N4.1 LoRA vs QLoRA", 1)[0]
+
+
 def _remote(tmp: Path, prereg: str) -> Path:
     remote = tmp / "remote"
     (remote / "docs").mkdir(parents=True)
@@ -495,7 +502,7 @@ def run_notebook(tmp: Path, monkeypatch, fail: str = "", prereg: str | None = No
     and the GPU tools swapped for local stand-ins. No cell may raise."""
     import torch
 
-    prereg = (ROOT / "docs" / "prereg.md").read_text() if prereg is None else prereg
+    prereg = n31_prereg() if prereg is None else prereg
     remote = _remote(tmp, prereg)
     env = _fake_tools(tmp, remote)
     py = env.pop("PY")
@@ -525,7 +532,7 @@ def run_notebook(tmp: Path, monkeypatch, fail: str = "", prereg: str | None = No
 def test_a_run_leaves_no_clone_and_no_git_in_the_saved_working_dir(tmp_path, monkeypatch, fail):
     prereg = None
     if fail == "prereg":
-        prereg = (ROOT / "docs" / "prereg.md").read_text().replace("70%", "60%")
+        prereg = n31_prereg().replace("70%", "60%")
     ns, out = run_notebook(tmp_path, monkeypatch, fail="" if fail == "prereg" else fail, prereg=prereg)
     saved = sorted(p.relative_to(out).as_posix() for p in out.rglob("*"))
     assert not [p for p in saved if ".git" in p.split("/") or "results" in p.split("/")], saved
@@ -553,7 +560,7 @@ def test_a_run_leaves_no_clone_and_no_git_in_the_saved_working_dir(tmp_path, mon
 def test_the_notebook_pins_the_reviewed_prereg_sha256():
     m = re.search(r'^PREREG_SHA256 = "([0-9a-f]{64})"', _cells()[1][0], re.MULTILINE)
     assert m, "the helpers cell pins the prereg's sha256"
-    committed = hashlib.sha256((ROOT / "docs" / "prereg.md").read_bytes()).hexdigest()
+    committed = hashlib.sha256(n31_prereg().encode()).hexdigest()
     assert m.group(1) == committed == "cbdf5388b93d508d9f7132915b8cf2bebcf851880a9fef2d177477a631da50fc"
     setup = next(src for src, kind in _cells() if kind == "code" and "def setup(" in src)
     clone_at, check_at = setup.index("git clone"), setup.index("PREREG_SHA256")
