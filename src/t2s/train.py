@@ -448,13 +448,18 @@ def quant_check(cfg: dict) -> dict:
     return rep
 
 
+def longest_micro_batch(examples: list[dict], micro_batch: int) -> list[dict]:
+    """The `micro_batch` longest examples (the memory probe's batch; N4.1's full fine-tune probe uses it too)."""
+    return sorted(examples, key=lambda e: len(e["input_ids"]))[-micro_batch:]
+
+
 def memory_probe(model, examples: list[dict], pad_id: int, micro_batch: int, fp16: bool) -> dict:
     """One forward and backward pass on the longest micro-batch, before step 1, so an out-of-memory error shows in
     the first minute rather than at a late step. Gradients are cleared and no weight moves."""
     import torch
 
     device = next(model.parameters()).device
-    longest = sorted(examples, key=lambda e: len(e["input_ids"]))[-micro_batch:]
+    longest = longest_micro_batch(examples, micro_batch)
     batch = {k: v.to(device) for k, v in Collator(pad_id)(longest).items()}
     cuda = device.type == "cuda"
     if cuda:

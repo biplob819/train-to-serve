@@ -128,8 +128,9 @@ def _at_tag(repo: Path, tag: str, rel: str) -> bytes:
         raise Refused(f"no {rel} at tag {tag} ({type(exc).__name__})") from exc
 
 
-def _config_at(repo: Path, tag: str, rel: str) -> dict:
-    """A train config as the tag has it, with every `base:` and `task:` file it points to (also from the tag)."""
+def _config_at(repo: Path, tag: str, rel: str, load=None) -> dict:
+    """A train config as the tag has it, with every `base:` and `task:` file it points to (also from the tag), read
+    by `load` (t2s.train.load_config; N4.1's probe config: t2s.fullfit.load_config)."""
     with tempfile.TemporaryDirectory(prefix="t2s-land31-config-") as d:
         todo, seen = [rel], set()
         while todo:
@@ -148,7 +149,7 @@ def _config_at(repo: Path, tag: str, rel: str) -> dict:
                     if nxt.startswith(("../", "/")) or nxt == "..":
                         raise Refused(f"{cur}: {key} {ref!r} points outside the repo")
                     todo.append(nxt)
-        return train.load_config(Path(d) / rel)
+        return (load or train.load_config)(Path(d) / rel)
 
 
 def _strategy(slots: dict[str, str]) -> str:

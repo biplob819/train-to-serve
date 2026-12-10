@@ -1,5 +1,5 @@
 """`python -m t2s <command>`: prep, train, launch, dist-check, scaling-report, generate, score, quant-check,
-method-report, bundle, land, gold-timing, smoke. The Makefile and the Kaggle
+method-report, full-fit, bundle, land, gold-timing, smoke. The Makefile and the Kaggle
 notebook wrap these; every GPU step runs as its own process so its GPU memory is released when it ends."""
 
 from __future__ import annotations
@@ -240,6 +240,21 @@ def cmd_quant_check(a: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def cmd_full_fit(a: argparse.Namespace) -> int:
+    """N4.1 (OD-1 b, D-19): the full fine-tune memory-fit probe on this machine's GPU. The report is written pass or
+    fail; "does not fit" is a result (exit 0), a problem exits 1."""
+    from t2s import fullfit
+
+    cfg = fullfit.load_config(Path(a.config))
+    prepared = data.read_prepared(Path(a.data))
+    guards.check_fullfit(cfg, prepared)
+    report = fullfit.probe(cfg, prepared)
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.out).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    print(json.dumps({k: report[k] for k in ("ok", "problems", "fits", "oom_stage", "peak_mem_alloc_mb_step")}))
+    return 0 if report["ok"] else 1
+
+
 def cmd_method_report(a: argparse.Namespace) -> int:
     """N4.1: score the base, run-lora and run-qlora passes, then compare the methods (results/<n41>/methods.json),
     under the prereg's Amendment 2. Exits 1 when the runs are not comparable."""
@@ -399,6 +414,11 @@ def build_parser() -> argparse.ArgumentParser:
     qc.add_argument("--config", required=True)
     qc.add_argument("--out", required=True, help="the report (results/n41/quant_check.json), pass or fail")
     qc.set_defaults(fn=cmd_quant_check)
+    ff = sub.add_parser("full-fit", help="N4.1: does a full fine-tune of the probe config's model fit on this GPU?")
+    ff.add_argument("--config", required=True)
+    ff.add_argument("--data", default="data/processed")
+    ff.add_argument("--out", required=True, help="the report (results/n41/full_fit.json), pass or fail")
+    ff.set_defaults(fn=cmd_full_fit)
     mr = sub.add_parser("method-report", help="N4.1: score the three passes and compare LoRA with QLoRA")
     mr.add_argument("--results", required=True)
     mr.add_argument("--config-lora", required=True)

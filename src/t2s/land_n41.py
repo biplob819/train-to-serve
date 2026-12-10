@@ -9,7 +9,8 @@ owner's N4.1 amendment with every slot filled and agreeing with the configs; the
 one T4 (CUDA_VISIBLE_DEVICES=0, PCI bus order) with bitsandbytes recorded; quant_check.json passed (a 4-bit base on
 the GPU before any training); the vLLM smoke passed; each run's summary is its config's run (N3.1's checks, plus the
 method, the 4-bit settings, and a 4-bit base for QLoRA and none for LoRA); the registry holds both runs at the tag's
-commit; each eval pass covers the tag's held-out set; methods.json is exactly what the landed files give. A failed
+commit; each eval pass covers the tag's held-out set; methods.json is exactly what the landed files give; and
+full_fit.json is the probe config's memory-fit probe on a T4 (fits, or does not fit with the stage, D-19). A failed
 step lands labelled partial and may hold nothing a later step writes. No commit, nothing sent upstream.
 """
 
@@ -22,7 +23,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from t2s import generate, guards, methods, train
+from t2s import fullfit, generate, guards, methods, train
 from t2s import land as n21
 from t2s import land_n31 as n31
 from t2s.land import DEFAULT_LIMITS, Limits, Outcome, Refused, Report, _git, _guard, _sha256
@@ -33,9 +34,11 @@ TOP = "n41"
 LORA, QLORA, BASE = methods.LORA, methods.QLORA, methods.BASE
 CONFIG_LORA = "configs/train/lora_1gpu.yaml"
 CONFIG_QLORA = "configs/train/qlora_1gpu.yaml"
-FAILABLE_STEPS = ("setup", "vllm-smoke", "prep", "train-lora", "train-qlora", "generate", "report", "package")
+CONFIG_FULLFIT = "configs/train/fullfit_0p5b.yaml"
+FAILABLE_STEPS = ("setup", "vllm-smoke", "prep", "train-lora", "train-qlora", "generate", "report", "full-fit",
+                  "package")
 TOP_FILES = ("session.json", "pip-freeze.txt", "pip-freeze-vllm.txt", "smoke.json", "quant_check.json", "gold.json",
-             "methods.json", "registry.sqlite")
+             "methods.json", "full_fit.json", "registry.sqlite")
 RUN_FILES = n31.RUN_FILES
 EVAL_FILES = ("generations.jsonl", "meta.json", "predictions.jsonl", "scores.json")
 EVAL_SAMPLES = "eval/gpu_samples.jsonl"
@@ -48,15 +51,15 @@ KERNEL_PACKAGES = ("torch", "transformers", "peft", "accelerate", "bitsandbytes"
 # The step that writes each file. session.json and the pip freezes are written whatever happened. quant-check runs
 # in setup and vllm-smoke publishes its report, pass or fail; `t2s train` opens the registry when it starts and writes
 # the run files only when it finishes; generate writes each pass as it finishes; method-report (the report step)
-# scores the passes and writes gold.json and methods.json.
+# scores the passes and writes gold.json and methods.json; the full-fit probe writes its report, pass or fail.
 WRITTEN_BY_TOP = {"quant_check.json": "setup", "smoke.json": "vllm-smoke", "registry.sqlite": "train-lora",
-                  "gold.json": "report", "methods.json": "report"}
+                  "gold.json": "report", "methods.json": "report", "full_fit.json": "full-fit"}
 RUN_STEP = {LORA: "train-lora", QLORA: "train-qlora"}
 EVAL_STEP = {"generations.jsonl": "generate", "meta.json": "generate", "predictions.jsonl": "report",
              "scores.json": "report"}
 LANDING_KEYS = ("status", "failed_step", "tag", "tag_commit", "prereg_sha256", "prereg_commit", "model",
                 "model_revision", "run_ids", "adapter_sha256", "verdict", "memory_ratio", "speed_ratio",
-                "exec_acc_diff", "device_hours", "gpus", "driver")
+                "exec_acc_diff", "device_hours", "full_fit", "gpus", "driver")
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,7 @@ class Expect:
     prereg_commit: str | None
     cfg_lora: dict
     cfg_qlora: dict
+    cfg_fullfit: dict
     data_hash: str
     criteria: dict
     target_loss: float | None
@@ -127,6 +131,7 @@ def expectations(repo: Path, tag: str = TAG) -> Expect:
                       "can have run from this tag")
     cfg_lora = n31._config_at(repo, tag, CONFIG_LORA)
     cfg_qlora = n31._config_at(repo, tag, CONFIG_QLORA)
+    cfg_fullfit = n31._config_at(repo, tag, CONFIG_FULLFIT, load=fullfit.load_config)
     with tempfile.TemporaryDirectory(prefix="t2s-land41-prereg-") as d:
         (Path(d) / "docs").mkdir()
         (Path(d) / "docs" / "prereg.md").write_bytes(prereg)
@@ -137,7 +142,7 @@ def expectations(repo: Path, tag: str = TAG) -> Expect:
     now = repo / "docs" / "prereg.md"
     return Expect(tag=tag, tag_commit=commit, prereg_sha256=_sha256(prereg),
                   prereg_now_sha256=_sha256(now.read_bytes()) if now.is_file() else None, prereg_commit=prereg_commit,
-                  cfg_lora=cfg_lora, cfg_qlora=cfg_qlora, data_hash=manifest["data_hash"],
+                  cfg_lora=cfg_lora, cfg_qlora=cfg_qlora, cfg_fullfit=cfg_fullfit, data_hash=manifest["data_hash"],
                   criteria=methods.parse_criteria(slots), target_loss=methods.parse_target(slots["Target loss"]),
                   n_eval=int(manifest["counts"]["eval"]))
 
@@ -201,6 +206,58 @@ def _quant_check_problems(d, expect: Expect) -> list[str]:
     return p
 
 
+def _num(x) -> bool:
+    return isinstance(x, int | float) and not isinstance(x, bool)
+
+
+def _full_fit_problems(d, expect: Expect) -> list[str]:
+    """full_fit.json against the probe config at the tag: a measured probe on a T4, not judged, and either fits (both
+    peaks, the optimizer state for every weight) or does not fit (the stage and the error)."""
+    if not isinstance(d, dict):
+        return ["full_fit.json is not a JSON object"]
+    w = "full_fit.json"
+    p = [f"{w} has no {k}" for k in fullfit.REPORT_KEYS if k not in d]
+    f = expect.cfg_fullfit
+    for key, want in (("ok", True), ("problems", []), ("simulated", False), ("cuda", True), ("judged", False),
+                      ("model", f["model"]["name"]), ("model_revision", f["model"].get("revision")),
+                      ("dtype", f["model"]["dtype"]), ("batch", int(f["train"]["micro_batch"])),
+                      ("optimizer", f["full"]["optimizer"]), ("fused", f["full"]["fused"]),
+                      ("lr", float(f["train"]["lr"]))):
+        if key in d and d[key] != want:
+            p.append(f"{w} {key} is {d[key]!r}, expected {want!r}")
+    if "gpu_name" in d and not (isinstance(d["gpu_name"], str) and expect.gpu_name in d["gpu_name"]):
+        p.append(f"{w} gpu_name is {d['gpu_name']!r}, not a {expect.gpu_name}")
+    if "trainable_params" in d and not (_num(d["trainable_params"]) and d["trainable_params"] > 0
+                                        and d["trainable_params"] == d.get("params")):
+        p.append(f"{w} trainable_params is {d['trainable_params']!r}, expected every one of the {d.get('params')!r} "
+                 "parameters")
+    if "fits" not in d:
+        return p
+    fits = d["fits"]
+    if not isinstance(fits, bool):
+        return [*p, f"{w} fits is {fits!r}, expected true or false"]
+    if fits:
+        if d.get("oom_stage") is not None:
+            p.append(f"{w} oom_stage is {d.get('oom_stage')!r}, but the probe fits")
+        fb, st = d.get("peak_mem_alloc_mb_fwd_bwd"), d.get("peak_mem_alloc_mb_step")
+        if not (_num(fb) and fb > 0):
+            p.append(f"{w} peak_mem_alloc_mb_fwd_bwd is {fb!r}, expected a peak above 0")
+        if not (_num(st) and st > 0):
+            p.append(f"{w} peak_mem_alloc_mb_step is {st!r}, expected a peak above 0")
+        elif _num(fb) and fb > st:
+            p.append(f"{w} peak_mem_alloc_mb_fwd_bwd {fb!r} is above the step's peak {st!r} (peaks only grow)")
+        n = d.get("optimizer_states")
+        if not (_num(n) and n > 0 and n == d.get("trainable_tensors")):
+            p.append(f"{w} optimizer_states is {n!r}, expected one for each of the {d.get('trainable_tensors')!r} "
+                     "trainable weights")
+    else:
+        if d.get("oom_stage") not in fullfit.STAGES:
+            p.append(f"{w} oom_stage is {d.get('oom_stage')!r}, expected one of {list(fullfit.STAGES)}")
+        if not (isinstance(d.get("error"), str) and d["error"].strip()):
+            p.append(f"{w} error is {d.get('error')!r}, expected the out-of-memory message")
+    return p
+
+
 def _eval_rows_problems(root: Path, have: set[str], expect: Expect) -> list[str]:
     p = []
     for lab in methods.EVAL_LABELS:
@@ -260,7 +317,8 @@ def validate(root: Path, expect: Expect) -> Report:
 
     for rel, step, check in (("quant_check.json", "setup", _quant_check_problems),
                              ("smoke.json", "vllm-smoke",
-                              lambda d, e: [f"smoke: {x}" for x in generate.smoke_report_problems(d)])):
+                              lambda d, e: [f"smoke: {x}" for x in generate.smoke_report_problems(d)]),
+                             ("full_fit.json", "full-fit", _full_fit_problems)):
         if rel in have:
             if passed(step):
                 _guard(rep.problems, rel, lambda rel=rel, check=check: check(docs.get(rel), expect))
@@ -288,11 +346,12 @@ def validate(root: Path, expect: Expect) -> Report:
     if expect.prereg_now_sha256 != expect.prereg_sha256:
         rep.problems.append("prereg: docs/prereg.md is missing or differs from the one at the tag the run cloned "
                             f"(tag {expect.prereg_sha256[:12]}, now {(expect.prereg_now_sha256 or 'none')[:12]})")
-    rep.facts = _facts(rep.mode, session, summaries, method_report, expect)
+    rep.facts = _facts(rep.mode, session, summaries, method_report, expect,
+                       docs.get("full_fit.json") if "full_fit.json" in have else None)
     return rep
 
 
-def _facts(mode: str, session, summaries: dict, rep, expect: Expect) -> dict:
+def _facts(mode: str, session, summaries: dict, rep, expect: Expect, fit=None) -> dict:
     s = session if isinstance(session, dict) else {}
     gpus = [g for g in s.get("gpus", []) if isinstance(g, str)] if isinstance(s.get("gpus"), list) else []
     first = [x.strip() for x in gpus[0].split(",")] if gpus else []
@@ -307,7 +366,9 @@ def _facts(mode: str, session, summaries: dict, rep, expect: Expect) -> dict:
             "verdict": rep.get("verdict"), "memory_ratio": vs.get("memory_ratio"),
             "speed_ratio": vs.get("speed_ratio"), "exec_acc_diff": vs.get("exec_acc_diff"),
             "device_hours": {lab: r.get("device_hours") for lab, r in runs.items() if isinstance(r, dict)},
-            "gpus": gpus, "gpu_name": first[0] if first else None, "driver": first[1] if len(first) > 1 else None,
+            "full_fit": ({k: fit.get(k) for k in ("fits", "oom_stage", "peak_mem_alloc_mb_step",
+                                                  "peak_mem_alloc_mb_fwd_bwd")} if isinstance(fit, dict) else None),
+            "full_fit_model": expect.cfg_fullfit["model"]["name"], "gpus": gpus, "gpu_name": first[0] if first else None, "driver": first[1] if len(first) > 1 else None,
             "session_hours": s.get("session_hours"), "finished_at": s.get("finished_at")}
 
 
@@ -332,6 +393,13 @@ def compute_log_row(facts: dict) -> str:
                 f"steady speed {_fmt(facts['speed_ratio'], '.3f')}, execution accuracy QLoRA minus LoRA "
                 f"{_fmt(facts['exec_acc_diff'], '+.2f')} points ({facts['verdict']}) (tag {facts['tag']})")
     what += f"; device-hours: {dh or 'none'}"
+    fit = facts.get("full_fit")
+    if isinstance(fit, dict):
+        if fit.get("fits") is True:
+            verdict = f"fits, peak {_fmt(fit.get('peak_mem_alloc_mb_step'), '.0f')} MiB"
+        else:
+            verdict = f"does not fit (out of memory at {fit.get('oom_stage')})"
+        what += f"; full fine-tune probe ({facts['full_fit_model']}): {verdict}, not judged"
     cells = [(facts["finished_at"] or "")[:10], "Kaggle", gpu_cell, f"{round(facts['session_hours'] or 0, 2)}", "0",
              what, ", ".join(ids) if ids else "none (no run finished)"]
     return "| " + " | ".join(cells) + " |"

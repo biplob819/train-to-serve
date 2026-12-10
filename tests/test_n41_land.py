@@ -317,7 +317,8 @@ def test_a_failed_step_lands_partial_with_only_earlier_files(tmp_path, built):
     _edit(root / "session.json", lambda s: s.update(failed_step="train-qlora", error="BudgetExceeded: slow",
                                                     error_tail=["slow"]))
     drop = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
-            if p.relative_to(root).as_posix().startswith(("runs/run-qlora/", "eval/"))} | {"methods.json", "gold.json"}
+            if p.relative_to(root).as_posix().startswith(("runs/run-qlora/", "eval/"))} | {"methods.json", "gold.json",
+                                                                                         "full_fit.json"}
     out, target = _land(tmp_path, root, expect, drop=drop)
     assert out.landed and out.status == "partial", out.problems
     assert json.loads((target / "results" / "n41" / "LANDING.json").read_text())["status"] == "partial"
@@ -342,7 +343,8 @@ def test_a_partial_run_past_a_check_must_carry_its_report(tmp_path, built, rel, 
     root, expect = built
     _edit(root / "session.json", lambda s: s.update(failed_step="train-lora", error="x", error_tail=["x"]))
     later = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
-             if p.relative_to(root).as_posix().startswith(("runs/", "eval/"))} | {"methods.json", "gold.json"}
+             if p.relative_to(root).as_posix().startswith(("runs/", "eval/"))} | {"methods.json", "gold.json",
+                                                                                  "full_fit.json"}
     out, _ = _land(tmp_path, root, expect, drop=later | {rel})
     assert not out.landed and any(p.startswith(f"missing {rel}: the run passed {step}") for p in out.problems), \
         out.problems
@@ -430,7 +432,7 @@ def test_a_probe_that_ran_out_of_memory_lands_as_does_not_fit(tmp_path, built):
     _edit(root / "full_fit.json", lambda d: d.update(fits=False, oom_stage="optimizer step", error="CUDA out of memory",
                                                     peak_mem_alloc_mb_step=None, peak_mem_alloc_mb_at_oom=14100.0,
                                                     optimizer_states=0))
-    out, target = _land(tmp_path, root, expect)
+    out, _ = _land(tmp_path, root, expect)
     assert out.landed and out.problems == [], out.problems
     assert "full fine-tune probe (Qwen/Qwen2.5-0.5B-Instruct): does not fit (out of memory at optimizer step)" \
         in out.log_row

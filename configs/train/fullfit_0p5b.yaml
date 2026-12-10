@@ -1,0 +1,16 @@
+# N4.1, the owner's OD-1 (b) (D-18): a memory-fit probe of a full fine-tune, not a training run (D-19). `t2s full-fit`
+# loads Qwen2.5-0.5B-Instruct for full training on one T4 (fp32 weights, every weight trainable), runs one forward
+# and backward pass on the longest training micro-batch and one AdamW step, and reports fits or does not fit with its
+# peak memory; nothing is saved. `t2s train` refuses this config (method full is not a training method).
+# N2.1's config underneath: micro-batch 8, sequence length 512, fp16 autocast, gradient checkpointing, lr, seed, data.
+base: lora_1gpu.yaml
+method: full
+prereg_amendment: n41
+lora: null
+model:
+  name: Qwen/Qwen2.5-0.5B-Instruct  # D-2's model for the full fine-tune (Apache-2.0, DATA_CARD.md)
+  revision: 7ae557604adf67be50417f59c2c2f167def9a775  # Hub commit (inference-bench's pin, read from the Hub API)
+  dtype: float32  # fp32 master weights: fp16 mixed precision's grad scaler cannot unscale fp16 gradients
+full:
+  optimizer: adamw  # torch.optim.AdamW, the HF Trainer's default family; two fp32 states per weight
+  fused: true  # the fused CUDA kernel, as the Trainer's adamw_torch_fused

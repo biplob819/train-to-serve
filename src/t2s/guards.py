@@ -10,6 +10,8 @@
 - N4.1: a measured LoRA-vs-QLoRA step (a config with `prereg_amendment: n41`, or `--prereg n41`) needs
   "## Amendment 2: N4.1 LoRA vs QLoRA" with every slot in N41_SLOTS filled, the Methods, Model, QLoRA recipe, Global
   batch and Steps slots agreeing with every config, and criteria and a target loss that t2s.methods can apply.
+  The full fine-tune memory-fit probe (`t2s full-fit`, D-19) also needs the Full fine-tune slot to say "memory-fit
+  probe" and name the probe config's model and revision, and the committed held-out set.
 """
 
 from __future__ import annotations
@@ -32,7 +34,9 @@ N31_SLOTS = ("Strategy", "Model", "Global batch", "Steps", "Baseline", "Repeats"
              "Quality check", "Target loss", "Kaggle hours")
 N41_AMENDMENT = "Amendment 2: N4.1 LoRA vs QLoRA"
 N41_SLOTS = ("Methods", "Model", "QLoRA recipe", "Global batch", "Steps", "LoRA baseline", "Repeats", "Eval",
-             "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Kaggle hours")
+             "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Full fine-tune",
+             "Kaggle hours")
+N41_FULL_SLOT = "Full fine-tune"
 AMENDMENTS = {"n31": (N31_AMENDMENT, N31_SLOTS), "n41": (N41_AMENDMENT, N41_SLOTS)}
 _SLOT = re.compile(r"^- \*\*(?P<label>[^*]+)\*\*:[ \t]*(?P<value>.*?)[ \t]*$", re.MULTILINE)
 
@@ -187,6 +191,34 @@ def n41_prereg_problems(cfgs: list[dict], root: Path | None = None) -> list[str]
     except ValueError as exc:
         problems.append(str(exc))
     return problems
+
+
+def fullfit_problems(cfg: dict, prepared, root: Path | None = None) -> list[str]:
+    """Why Amendment 2 does not allow a measured full fine-tune memory-fit probe of `cfg` ([] when it does): N4.1's
+    checks of the amendment, its Full fine-tune slot against the probe config, and the committed data."""
+    root = ROOT if root is None else root
+    problems = n41_prereg_problems([], root)
+    slots = amendment_slots(_prereg_text(root), N41_AMENDMENT) or {}
+    value = slots.get(N41_FULL_SLOT)
+    if value and not PLACEHOLDER.search(value):
+        if _names(value, "memory-fit probe") is not True:
+            problems.append(f"slot '{N41_FULL_SLOT}' ({value!r}) does not say 'memory-fit probe'")
+        name, rev = cfg["model"]["name"], cfg["model"].get("revision")
+        if not re.search(rf"{re.escape(name)}(?![\w.-])", value):
+            problems.append(f"slot '{N41_FULL_SLOT}' ({value!r}) does not name the probe config's model {name}")
+        if not rev or rev not in value:
+            problems.append(f"slot '{N41_FULL_SLOT}' ({value!r}) does not name the probe config's revision {rev}")
+    data = measured_run_problems({**cfg, "prereg_amendment": None}, prepared, root)
+    return problems + [p for p in data if p not in problems]
+
+
+def check_fullfit(cfg: dict, prepared, root: Path | None = None) -> None:
+    """Raise RefusedRun when a measured probe would run on an amendment that does not allow it (simulated: no check)."""
+    if cfg.get("simulated") is not False:
+        return
+    problems = fullfit_problems(cfg, prepared, root)
+    if problems:
+        raise RefusedRun("measured full-fit probe refused: " + "; ".join(problems))
 
 
 def measured_run_problems(cfg: dict, prepared, root: Path | None = None, amendment: str | None = None) -> list[str]:
