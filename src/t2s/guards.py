@@ -12,6 +12,10 @@
   batch and Steps slots agreeing with every config, and criteria and a target loss that t2s.methods can apply.
   The full fine-tune memory-fit probe (`t2s full-fit`, D-19) also needs the Full fine-tune slot to say "memory-fit
   probe" and name the probe config's model and revision, and the committed held-out set.
+- N5.1: a measured promotion-gate or serving step (configs/serve/multilora.yaml with `simulated: false`, or
+  `generate --prereg n51`) needs "## Amendment 3: N5.1 promotion gate and multi-LoRA serving" with every slot in
+  N51_SLOTS filled, every slot in a form t2s.serve.parse_amendment applies, and the slots that set the plan agreeing
+  with the serving config. Until the owner answers, the amendment is docs/prereg-n51-draft.md, outside docs/prereg.md.
 """
 
 from __future__ import annotations
@@ -37,7 +41,12 @@ N41_SLOTS = ("Methods", "Model", "QLoRA recipe", "Global batch", "Steps", "LoRA 
              "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Full fine-tune",
              "Kaggle hours")
 N41_FULL_SLOT = "Full fine-tune"
-AMENDMENTS = {"n31": (N31_AMENDMENT, N31_SLOTS), "n41": (N41_AMENDMENT, N41_SLOTS)}
+N51_AMENDMENT = "Amendment 3: N5.1 promotion gate and multi-LoRA serving"
+N51_SLOTS = ("Candidates", "Bad adapter", "Bad adapter kept", "Promotion rule", "Default rule", "Adapters on Kaggle",
+             "Setups", "Served adapters", "Workload", "Concurrency levels", "Requests and repeats", "Latency metric",
+             "Overhead threshold", "Threshold applies to", "Failed requests", "Kaggle hours")
+SERVE_CONFIG = Path("configs") / "serve" / "multilora.yaml"
+AMENDMENTS = {"n31": (N31_AMENDMENT, N31_SLOTS), "n41": (N41_AMENDMENT, N41_SLOTS), "n51": (N51_AMENDMENT, N51_SLOTS)}
 _SLOT = re.compile(r"^- \*\*(?P<label>[^*]+)\*\*:[ \t]*(?P<value>.*?)[ \t]*$", re.MULTILINE)
 
 
@@ -193,6 +202,47 @@ def n41_prereg_problems(cfgs: list[dict], root: Path | None = None) -> list[str]
     return problems
 
 
+def n51_prereg_problems(serve_cfg: dict, root: Path | None = None) -> list[str]:
+    """Why Amendment 3 does not allow a measured N5.1 step of this serving config ([] when it does)."""
+    from t2s import serve
+
+    text = _prereg_text(ROOT if root is None else root)
+    problems = prereg_problems(text)
+    section = amendment_slots(text, N51_AMENDMENT)
+    if section is None:
+        return [*problems, (f"docs/prereg.md has no '## {N51_AMENDMENT}' section: the owner's N5.1 slots are not "
+                            "committed (the draft is docs/prereg-n51-draft.md)")]
+    problems += slot_problems(section, N51_SLOTS, "N5.1")
+    if problems:
+        return problems
+    try:
+        parsed = serve.parse_amendment(section)
+    except ValueError as exc:
+        return [str(exc)]
+    return serve.config_problems(parsed, serve_cfg)
+
+
+def check_n51(serve_cfg: dict, root: Path | None = None) -> None:
+    """Raise RefusedRun when a measured serving config would run on a prereg whose Amendment 3 does not allow it
+    (a simulated config is not checked: the CPU pipeline runs with the committed prereg)."""
+    if serve_cfg.get("simulated") is not False:
+        return
+    problems = n51_prereg_problems(serve_cfg, root)
+    if problems:
+        raise RefusedRun("measured N5.1 step refused (Amendment 3): " + "; ".join(problems))
+
+
+def _n51_from_root(root: Path) -> list[str]:
+    from t2s import serve
+
+    path = Path(root) / SERVE_CONFIG
+    try:
+        cfg = serve.load_config(path)
+    except (OSError, serve.ConfigError) as exc:
+        return [f"{SERVE_CONFIG} cannot be read ({type(exc).__name__}: {exc})"]
+    return n51_prereg_problems(cfg, root)
+
+
 def fullfit_problems(cfg: dict, prepared, root: Path | None = None) -> list[str]:
     """Why Amendment 2 does not allow a measured full fine-tune memory-fit probe of `cfg` ([] when it does): N4.1's
     checks of the amendment, its Full fine-tune slot against the probe config, and the committed data."""
@@ -227,8 +277,11 @@ def measured_run_problems(cfg: dict, prepared, root: Path | None = None, amendme
     if amendment is None:
         amendment = cfg.get("prereg_amendment")
     if amendment is not None:  # check_measured_run has refused an unknown one, simulated or not
-        check = n41_prereg_problems if amendment == "n41" else n31_prereg_problems
-        problems += [p for p in check([cfg], root) if p not in problems]
+        if amendment == "n51":  # the eval passes of the gate: Amendment 3 against the committed serving config
+            found = _n51_from_root(root)
+        else:
+            found = (n41_prereg_problems if amendment == "n41" else n31_prereg_problems)([cfg], root)
+        problems += [p for p in found if p not in problems]
     manifest = root / MANIFEST
     if not manifest.is_file():
         problems.append(f"no committed manifest at {MANIFEST}")
@@ -272,6 +325,8 @@ def check_amendment(amendment: str, cfgs: list[dict], root: Path | None = None) 
     if amendment == "n31":
         check_n31_configs(cfgs, root)
         return
+    if amendment == "n51":  # N5.1's steps are checked on the serving config (check_n51), never on train configs
+        raise RefusedRun("Amendment 3 (n51) is checked with check_n51 on configs/serve/multilora.yaml")
     if all(c.get("simulated") is not False for c in cfgs):
         return
     problems = n41_prereg_problems(cfgs, root)

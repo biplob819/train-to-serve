@@ -10,9 +10,9 @@ import shutil
 from pathlib import Path
 
 import pytest
+from n51_helpers import ROOT, SERVE_CONFIG, read_jsonl, recommended_slots, write_jsonl
 
 from t2s import serve
-from n51_helpers import ROOT, SERVE_CONFIG, read_jsonl, recommended_slots, write_jsonl
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 

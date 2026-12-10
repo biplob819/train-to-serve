@@ -302,7 +302,7 @@ CASES = {"": None, "unpinned": "setup", "adapters-fetch": "adapters", "generate 
 
 @pytest.mark.parametrize("fail", list(CASES))
 def test_a_run_records_its_failure_zips_the_results_and_leaves_no_clone_in_the_saved_dir(tmp_path, monkeypatch, fail):
-    ns, out = run_notebook(tmp_path, monkeypatch, fail="" if fail == "unpinned" else fail, pin=fail != "unpinned")
+    _ns, out = run_notebook(tmp_path, monkeypatch, fail="" if fail == "unpinned" else fail, pin=fail != "unpinned")
     saved = sorted(p.relative_to(out).as_posix() for p in out.rglob("*"))
     assert not [p for p in saved if ".git" in p.split("/") or "results" in p.split("/")], saved
     assert {p.split("/")[0] for p in saved} <= SAVED_OK and "n51_results.zip" in saved, saved

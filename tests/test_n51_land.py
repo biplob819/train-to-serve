@@ -371,7 +371,7 @@ def test_a_run_that_failed_at_bench_multi_lands_partial_without_the_later_files(
 
 def test_a_partial_run_holding_a_later_steps_file_is_refused(tmp_path, built, repo):
     root, expect = built
-    _fail(root, "gate")
+    _fail(root, "generate")  # gate.json is the gate step's (written pass or refused): after generate it is later
     for d in ("raw",):
         shutil.rmtree(root / d)
     for f in ("serve_runs.jsonl", "serving.json"):

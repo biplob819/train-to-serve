@@ -64,7 +64,7 @@ def _live_lines(text: str) -> list[str]:
 # the suite stays under the 4-minute limit without dropping or marking any test.
 _PYPROJECT = (ROOT / "pyproject.toml").read_text()
 PLUGINS = (" -p pytest_asyncio.plugin" if "pytest-asyncio" in _PYPROJECT else "") + \
-    (" -p xdist.plugin -n 4" if "pytest-xdist" in _PYPROJECT else "")
+    (" -p xdist.plugin -n 4 --dist loadfile" if "pytest-xdist" in _PYPROJECT else "")
 TEST_CMD = f"PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts={PLUGINS}"
 
 ALLOWED_CI_STEPS = [

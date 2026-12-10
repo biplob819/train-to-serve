@@ -1,5 +1,6 @@
 """`python -m t2s <command>`: prep, train, launch, dist-check, scaling-report, generate, score, quant-check,
-method-report, full-fit, bundle, land, gold-timing, smoke. The Makefile and the Kaggle
+method-report, full-fit, adapters-fetch, corrupt-adapter, gate, serve-bench, serve-report, bundle, land, gold-timing,
+smoke. The Makefile and the Kaggle
 notebook wrap these; every GPU step runs as its own process so its GPU memory is released when it ends."""
 
 from __future__ import annotations
@@ -301,6 +302,166 @@ def cmd_peft_check(a: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+# ---------- N5.1: the promotion gate and multi-LoRA serving ----------
+
+
+def _serve_cfg(a: argparse.Namespace) -> dict:
+    """The serving config (relative paths from the repo root), refused before anything else when it is a measured
+    one and the prereg's Amendment 3 does not allow it."""
+    from t2s import serve
+
+    p = Path(a.serve_config)
+    cfg = serve.load_config(p if p.is_absolute() else ROOT / p)
+    guards.check_n51(cfg)
+    return cfg
+
+
+def _write_report(path: str, obj: dict) -> None:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(obj, indent=2, sort_keys=True) + "\n")
+
+
+def cmd_adapters_fetch(a: argparse.Namespace) -> int:
+    """N5.1: find each candidate's adapter under --search (the earlier kernels' outputs on Kaggle), copy it to --out
+    and keep it only if its sha256 is the committed train summary's. The report goes to --report, pass or fail."""
+    from t2s import adapters, serve
+
+    cfg = _serve_cfg(a)
+    tc = serve.load_train_config(cfg, ROOT)
+    rep = {**adapters.fetch(adapters.specs(cfg, tc, ROOT), Path(a.search), Path(a.out)),
+           "simulated": cfg["simulated"] is not False}
+    _write_report(a.report, rep)
+    print(json.dumps(rep, indent=2))
+    return 0 if rep["ok"] else 1
+
+
+def cmd_corrupt_adapter(a: argparse.Namespace) -> int:
+    """N5.1: the deliberately bad adapter, built from the config's source adapter by its corruption (OD-2); its
+    recipe goes to --report (bad_adapter.json)."""
+    from t2s import adapters, gate, serve
+
+    cfg = _serve_cfg(a)
+    tc = serve.load_train_config(cfg, ROOT)
+    b = cfg["gate"]["bad"]
+    want = adapters.specs(cfg, tc, ROOT)[b["source"]]["sha256"]
+    root = Path(a.adapters)
+    rec = gate.corrupt_adapter(root / b["source"], Path(a.out) if a.out else root / b["label"], kind=b["corruption"],
+                               seed=b["seed"], scale=b["scale"], expected_sha256=want)
+    rec = {"label": b["label"], "source": b["source"], **rec, "simulated": cfg["simulated"] is not False}
+    _write_report(a.report, rec)
+    print(json.dumps(rec, indent=2))
+    return 0
+
+
+def gate_inputs(cfg: dict, tc: dict, results: Path, root: Path = ROOT) -> tuple[dict, str, str | None]:
+    """The gate's expected sha256 (candidates from their committed train summaries, the bad adapter from
+    bad_adapter.json, whose source must be the config's) and the default rule (Amendment 3's for a measured run)."""
+    from t2s import adapters, serve
+
+    specs = adapters.specs(cfg, tc, root)
+    expected = {lab: s["sha256"] for lab, s in specs.items()}
+    b = cfg["gate"]["bad"]
+    rec_path = Path(results) / "bad_adapter.json"
+    if rec_path.is_file():
+        rec = json.loads(rec_path.read_text())
+        if rec.get("source") != b["source"] or rec.get("source_sha256") != expected[b["source"]]:
+            raise guards.RefusedRun(f"bad_adapter.json was built from {rec.get('source')!r} "
+                                    f"({rec.get('source_sha256')!r}), not the config's {b['source']} "
+                                    f"({expected[b['source']]})")
+        expected[b["label"]] = rec.get("sha256")
+    if cfg["simulated"] is False:
+        slots = guards.amendment_slots((root / "docs" / "prereg.md").read_text(), guards.N51_AMENDMENT)
+        rule, named = serve.parse_amendment(slots)["default_rule"]
+    else:
+        rule, named = "highest_exec_acc", None
+    return expected, rule, named
+
+
+def cmd_gate(a: argparse.Namespace) -> int:
+    """N5.1: score the base, candidate and bad-adapter passes against one set of gold outcomes, then the promotion
+    gate (gate.json, serve_default.json). Exits 1 when the gate refuses its inputs."""
+    from t2s import baseline, gate, serve
+
+    cfg = _serve_cfg(a)
+    tc = serve.load_train_config(cfg, ROOT)
+    prepared = data.read_prepared(Path(a.data))
+    if cfg["simulated"] is False:
+        guards.check_measured_run(tc, prepared, amendment="n51")
+    results = Path(a.results)
+    rows = prepared.splits["eval"]
+    seed = int(tc["eval"].get("seed", 0))
+    gold = evaluate.gold_outcomes(rows)
+    baseline.write_json(results / "gold.json", evaluate.gold_report(rows, gold))
+    g = cfg["gate"]
+    labels = [g["base"], *g["candidates"], g["bad"]["label"]]
+    for lab in labels:
+        if (results / "eval" / lab / "generations.jsonl").is_file():
+            baseline.score_label(results, lab, rows, gold, seed)
+    expected, rule, named = gate_inputs(cfg, tc, results)
+    if a.rule and cfg["simulated"] is not False:
+        rule, named = a.rule, a.named
+    rep = gate.decide(results / "eval", base=g["base"], candidates=list(g["candidates"]), expected=expected,
+                      seed=seed, rule=rule, named=named, bad=g["bad"]["label"], model=tc["model"]["name"],
+                      revision=tc["model"].get("revision"))
+    gate.write(results, rep)
+    print(json.dumps({k: rep[k] for k in ("refused", "verdict", "default", "blocked_bad", "problems")}, indent=2))
+    return 1 if rep["refused"] else 0
+
+
+def cmd_serve_bench(a: argparse.Namespace) -> int:
+    """N5.1: one serving setup: its engine started once through ibench, then every level and repeat as an ibench raw
+    run. Exits 1 when the bench stops early (ibench's StopRule) or would write over an earlier bench."""
+    import os
+
+    from t2s import adapters, gate, serve
+
+    cfg = _serve_cfg(a)
+    tc = serve.load_train_config(cfg, ROOT)
+    prepared = data.read_prepared(Path(a.data))
+    if cfg["simulated"] is False:
+        guards.check_measured_run(tc, prepared, amendment="n51")
+    s = cfg["serve"]
+    prompts = serve.held_out_prompts(tc, prepared.splits["eval"], int(s["requests"]) + int(s["warmup"]))
+    specs = adapters.specs(cfg, tc, ROOT)
+    dirs = {lab: Path(a.adapters) / lab for lab in cfg["gate"]["candidates"]}
+    sha = {}
+    for lab in s["setups"].get(a.setup, {}).get("adapters", []):
+        got = gate.adapter_sha256(dirs[lab])
+        if got != specs[lab]["sha256"]:
+            raise guards.RefusedRun(f"{dirs[lab]}: adapter sha256 {got} is not the committed {specs[lab]['sha256']}")
+        sha[lab] = got
+    mock = None
+    if a.engine == "mock":
+        from ibench.mock_server import MockConfig
+
+        mock = MockConfig(ttft_ms=5.0, itl_ms=1.0)
+    provider = a.provider or ("kaggle" if os.environ.get("KAGGLE_KERNEL_RUN_TYPE") else "local")
+    try:
+        ids, stop = serve.bench_setup(cfg, tc, a.setup, prompts, Path(a.results), adapter_dirs=dirs, adapter_sha=sha,
+                                      engine=a.engine, mock=mock, deadline_s=a.deadline_s, provider=provider,
+                                      workload_id=f"t2s-held-out@{prepared.data_hash[:12]}",
+                                      log_dir=Path(a.logs) if a.logs else None)
+    except serve.BenchError as exc:
+        print(f"refused: {exc}")
+        return 1
+    print(json.dumps({"setup": a.setup, "runs": ids, "stop_reason": stop}))
+    return 1 if stop else 0
+
+
+def cmd_serve_report(a: argparse.Namespace) -> int:
+    """N5.1: serving.json from the raw runs: p50 and p95 per setup and level, the overhead against base, and the
+    verdict under Amendment 3 (none without it). Exits 1 when the bench is not the plan."""
+    from t2s import serve
+
+    cfg = _serve_cfg(a)
+    criteria = serve.criteria_from_prereg((guards.ROOT / "docs" / "prereg.md").read_text())
+    rep = serve.report(Path(a.results), cfg, criteria, serve.load_train_config(cfg, ROOT))
+    serve.write(Path(a.results), rep)
+    print(json.dumps({k: rep[k] for k in ("verdict", "verdict_levels", "problems")}, indent=2))
+    return 1 if rep["problems"] else 0
+
+
 def cmd_bundle(a: argparse.Namespace) -> int:
     names = guards.bundle(Path(a.results), Path(a.out), prefix=a.prefix)
     print(f"{len(names)} files -> {a.out}")
@@ -315,6 +476,8 @@ def cmd_land(a: argparse.Namespace) -> int:
         from t2s import land_n31 as mod  # the same interface; N3.1's layout and contract
     elif a.node == "N4.1":
         from t2s import land_n41 as mod  # N4.1's layout and contract
+    elif a.node == "N5.1":
+        from t2s import land_n51 as mod  # N5.1's layout and contract
     tag = mod.TAG if a.node != "N2.1" and a.tag == land.TAG else a.tag  # --tag's default is N2.1's
     out = mod.land(Path(a.zip), Path(a.repo), tag=tag)
     print(mod.format_outcome(out))
@@ -396,7 +559,8 @@ def build_parser() -> argparse.ArgumentParser:
     ge.add_argument("--engine", choices=("vllm", "hf"))
     ge.add_argument("--pass", dest="passes", action="append", required=True,
                     help="label[:raw|chat][=adapter_dir], repeatable")
-    ge.add_argument("--prereg", help="apply a prereg amendment to this step too (n41: the N4.1 eval passes)")
+    ge.add_argument("--prereg", help="apply a prereg amendment to this step too (n41: the N4.1 eval passes; n51: the "
+                                     "N5.1 gate's passes)")
     ge.set_defaults(fn=cmd_generate)
     sc = sub.add_parser("score", help="score every pass, promotion rule, repeatability, summary")
     sc.add_argument("--config", required=True)
@@ -426,6 +590,42 @@ def build_parser() -> argparse.ArgumentParser:
     mr.add_argument("--data", default="data/processed")
     mr.add_argument("--registry", required=True)
     mr.set_defaults(fn=cmd_method_report)
+    sc_ = "configs/serve/multilora.yaml"
+    af = sub.add_parser("adapters-fetch", help="N5.1: find the candidates' adapters and check their sha256")
+    af.add_argument("--serve-config", default=sc_)
+    af.add_argument("--search", required=True, help="where the earlier kernels' outputs are mounted (/kaggle/input)")
+    af.add_argument("--out", required=True, help="the checked adapters go here (outside results: weights)")
+    af.add_argument("--report", required=True, help="adapters.json, pass or fail")
+    af.set_defaults(fn=cmd_adapters_fetch)
+    ca = sub.add_parser("corrupt-adapter", help="N5.1: build the deliberately bad adapter from its source adapter")
+    ca.add_argument("--serve-config", default=sc_)
+    ca.add_argument("--adapters", required=True, help="the fetched adapters' folder")
+    ca.add_argument("--out", help="default: <adapters>/<bad label>")
+    ca.add_argument("--report", required=True, help="bad_adapter.json (the recipe and the new sha256)")
+    ca.set_defaults(fn=cmd_corrupt_adapter)
+    gg = sub.add_parser("gate", help="N5.1: score the passes and run the promotion gate (gate.json)")
+    gg.add_argument("--serve-config", default=sc_)
+    gg.add_argument("--data", default="data/processed")
+    gg.add_argument("--results", required=True)
+    gg.add_argument("--rule", choices=("highest_exec_acc", "highest_ci_low", "named"),
+                    help="simulated configs only: a measured gate reads Amendment 3's Default rule")
+    gg.add_argument("--named")
+    gg.set_defaults(fn=cmd_gate)
+    sb = sub.add_parser("serve-bench", help="N5.1: one serving setup through ibench (engine, closed loop, raw runs)")
+    sb.add_argument("--serve-config", default=sc_)
+    sb.add_argument("--setup", required=True, choices=("base", "single", "multi", "base-again"))
+    sb.add_argument("--data", default="data/processed")
+    sb.add_argument("--adapters", required=True)
+    sb.add_argument("--results", required=True)
+    sb.add_argument("--engine", default="vllm", choices=("vllm", "mock"))
+    sb.add_argument("--deadline-s", type=float, help="ibench stops sending this many seconds after the start")
+    sb.add_argument("--provider", help="recorded in each run.json (the notebook passes kaggle)")
+    sb.add_argument("--logs", help="the engine's log folder (default: next to the results, never inside them)")
+    sb.set_defaults(fn=cmd_serve_bench)
+    sp = sub.add_parser("serve-report", help="N5.1: p50/p95 per setup and level and the multi-LoRA overhead")
+    sp.add_argument("--serve-config", default=sc_)
+    sp.add_argument("--results", default="results/n51")
+    sp.set_defaults(fn=cmd_serve_report)
     pc = sub.add_parser("peft-check", help="the run's LoRA path (get_peft_model) on a tiny CPU model, no download")
     pc.add_argument("--config", required=True)
     pc.set_defaults(fn=cmd_peft_check)
@@ -434,10 +634,10 @@ def build_parser() -> argparse.ArgumentParser:
     bu.add_argument("--out", required=True)
     bu.add_argument("--prefix", default="n21", help="the zip's single top-level folder (n31 for N3.1)")
     bu.set_defaults(fn=cmd_bundle)
-    la = sub.add_parser("land", help="validate a Kaggle results zip (untrusted) and land it in results/n21, n31 or "
-                                     "n41")
+    la = sub.add_parser("land", help="validate a Kaggle results zip (untrusted) and land it in results/n21, n31, "
+                                     "n41 or n51")
     la.add_argument("zip", help="n21_results.zip, n31_results.zip or n41_results.zip from the Kaggle Output panel")
-    la.add_argument("--node", choices=("N2.1", "N3.1", "N4.1"), default="N2.1")
+    la.add_argument("--node", choices=("N2.1", "N3.1", "N4.1", "N5.1"), default="N2.1")
     la.add_argument("--repo", default=str(ROOT), help="the train-to-serve checkout (default: this one)")
     la.add_argument("--tag", default="t2s-n21-v3", help="the tag the notebook ran (its commit and prereg are the "
                                                          "truth; with --node N3.1 the default is t2s-n31-v1, "

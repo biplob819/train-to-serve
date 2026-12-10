@@ -35,6 +35,9 @@ def _serve_config(tmp: Path, tiny: Path, train_results: Path) -> Path:
                                "multi": {"adapters": list(CANDIDATES)}, "base-again": {"adapters": []}}
     data["serve"].update(levels=[1, 2], requests=4, warmup=1, repeats=2, timeout_s=30)
     data["serve"]["workload"]["max_tokens"] = 6
+    from t2s import train
+
+    data["serve"]["engine"]["max_lora_rank"] = int(train.load_config(tiny)["lora"]["r"])  # the tiny run's rank
     p = tmp / "serve_tiny.yaml"
     p.write_text(yaml.safe_dump(data, sort_keys=False))
     return p
@@ -57,7 +60,12 @@ def run(tmp_path_factory):
     with zipfile.ZipFile(kernel / "n21_adapters.zip", "w") as z:
         for lab in CANDIDATES:
             for f in sorted((tmp / lab / "adapter").iterdir()):
-                z.write(f, f"{lab}/adapter/{f.name}")
+                if f.name == "adapter_config.json":  # the tiny model is built from a config, so peft records no
+                    c = json.loads(f.read_text())    # base model name; a Hub run's adapter names its model
+                    c["base_model_name_or_path"] = "tiny-qwen2-random"
+                    z.writestr(f"{lab}/adapter/{f.name}", json.dumps(c))
+                else:
+                    z.write(f, f"{lab}/adapter/{f.name}")
     scfg = _serve_config(tmp, tiny, tr)
     res, ad = tmp / "results", tmp / "adapters"
     common = ["--serve-config", str(scfg)]

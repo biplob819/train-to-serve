@@ -1,0 +1,39 @@
+# N5.1: the promotion gate and the multi-LoRA serving bench (Tech Spec configs/serve/multilora.yaml).
+# A measured run: `simulated: false`, so every N5.1 step refuses until docs/prereg.md holds the owner's Amendment 3
+# and its slots agree with this file (t2s.guards.n51_prereg_problems). The values below are the builder's recommended
+# options (specs/N5.1-promotion-multilora/spec.md, OD-1 to OD-12); an answer that picks another option changes this
+# file in the same commit as the amendment. No threshold lives here: the latency metric, the threshold, the levels it
+# applies to and the failed-request rule are read from Amendment 3 only.
+simulated: false
+train_config: configs/train/lora_1gpu.yaml  # model, revision, LoRA rank, prompt template and eval settings
+gate:
+  base: base
+  candidates:  # OD-1 (a): one adapter per training setup; the sha256 come from these committed train summaries
+    run-a: {node: N2.1, summary: results/n21/runs/run-a/train_summary.json, zip: n21_adapters.zip}
+    run-2gpu: {node: N3.1, summary: results/n31/runs/run-2gpu/train_summary.json, zip: n31_adapters.zip}
+    run-qlora: {node: N4.1, summary: results/n41/runs/run-qlora/train_summary.json, zip: n41_adapters.zip}
+  bad:  # OD-2 (a): run-a's B matrices replaced by seeded noise of the same norm
+    label: bad
+    source: run-a
+    corruption: noise
+    scale: null
+    seed: 0
+serve:
+  engine:
+    gpu_memory_utilization: 0.85  # the eval's (configs/train/lora_1gpu.yaml eval)
+    max_model_len: 1024  # the eval's: longest held-out prompt 422 tokens
+    max_lora_rank: 16  # the adapters' rank (checked against the train config)
+    health_timeout_s: 600
+  setups:  # OD-6 (a)
+    base: {adapters: []}
+    single: {adapters: [run-a]}
+    multi: {adapters: [run-a, run-2gpu, run-qlora]}
+    base-again: {adapters: []}  # the drift check, reported, not judged
+  workload:  # OD-7 (a): the held-out prompts in committed order, greedy, ignore_eos (ibench's SAMPLING)
+    source: held-out
+    max_tokens: 64
+  levels: [1, 4, 16]  # OD-8 (a)
+  requests: 64  # OD-9 (a), per level and repeat
+  warmup: 8
+  repeats: 3
+  timeout_s: 300  # httpx read timeout per request (ibench)

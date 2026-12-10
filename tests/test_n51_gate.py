@@ -9,9 +9,9 @@ import shutil
 from pathlib import Path
 
 import pytest
+from n51_helpers import ROOT, copy_pass, read_jsonl, rescore, set_meta, write_jsonl
 
 from t2s import gate
-from n51_helpers import ROOT, copy_pass, read_jsonl, rescore, set_meta, write_jsonl
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 REV = "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
