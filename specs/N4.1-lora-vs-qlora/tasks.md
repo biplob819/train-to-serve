@@ -1,0 +1,9 @@
+# N4.1 tasks
+
+1. Spec, criteria, tasks, RUN-STATE; the prereg amendment draft (docs/prereg-n41-draft.md, every slot OWNER TO SET); `node_start.py N4.1 --mark-building` says GO.
+2. Failing tests first (CPU, no network, no bitsandbytes): the QLoRA config and its quant block (missing and unknown keys, explicit BitsAndBytesConfig arguments, no `.to()` on a 4-bit model), the k-bit preparation before the LoRA init, the quantization check both ways, the N4.1 prereg guard (each slot one at a time, config agreement, criteria that must parse), `t2s quant-check` refusing on a machine without CUDA, the method report and its tamper cases, the CPU pipeline end to end, `t2s land --node N4.1`, the notebook (shared helpers identical to N3.1's, clone outside the saved folder, os.cpu_count, one GPU, the steps and budgets), the skip-until-results contract test. Commit them failing, with the tests-first log in RUN-STATE.
+3. Build: src/t2s/train.py (QLoRA path, quant facts and check, quant-check), guards.py (Amendment 2, shared slot checks), dist.py (the comparability key list as a parameter), baseline.py (`score_label` factored out of `score_all`), methods.py, land_n41.py (land_n31's helpers parametrized), cli.py; configs/train/qlora_1gpu.yaml; Makefile targets.
+4. Kaggle notebook notebooks/kaggle/n41_lora_vs_qlora.ipynb, pinned to tag `t2s-n41-v1` (made only after the owner's answers), PREREG_SHA256 left unset.
+5. harness/mutate_n41.py: single-key breaks of the new guards and refusals in a scratch copy, counts recorded in RUN-STATE with the log they come from.
+6. Decision D-17 (the builder's run design), changelog `[N4.1]`, docs/kaggle.md, TS-04 proof cell (row stays `building`).
+7. Full suite, ruff, `node_converge.py N4.1`; commits per step. Not in this session: the owner's answers, the build changes they ask for (OD-1 b or c, OD-4, OD-5 b to d), the filled amendment, the tag, the pre-run review (L-9), the push, the Kaggle run, landing, the verifier.
