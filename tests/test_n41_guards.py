@@ -1,7 +1,7 @@
 """N4.1 safety: no measured N4.1 step (train, quant-check, method report) while the prereg's Amendment 2 is missing,
 has an unfilled slot (`OWNER TO SET` included), disagrees with a config, or has a criterion the report could not
-apply. Every slot is refused on its own (L-13). The committed prereg has no Amendment 2 yet: the draft holds every
-slot as OWNER TO SET. CLI refusals stub out model loading, so a broken guard fails in seconds with no network (L-11)."""
+apply. Every slot is refused on its own (L-13). The committed prereg holds the owner's Amendment 2 (D-18); each case
+here cuts it off and adds its own. CLI refusals stub out model loading, so a broken guard fails in seconds with no network (L-11)."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,6 @@ from t2s import cli, guards, methods, train
 
 ROOT = Path(__file__).resolve().parents[1]
 PREREG = ROOT / "docs" / "prereg.md"
-DRAFT = ROOT / "docs" / "prereg-n41-draft.md"
 SLOTS = ["Methods", "Model", "QLoRA recipe", "Global batch", "Steps", "LoRA baseline", "Repeats", "Eval",
          "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Kaggle hours"]
 UNFILLED = h.amendment(dict.fromkeys(SLOTS, "OWNER TO SET"))
@@ -29,7 +28,7 @@ def _root(tmp: Path, amendment: str | None) -> Path:
     """The committed prereg (Amendment 1 included) plus this case's Amendment 2, and the committed manifest."""
     (tmp / "docs").mkdir(parents=True, exist_ok=True)
     (tmp / "results" / "data").mkdir(parents=True, exist_ok=True)
-    (tmp / "docs" / "prereg.md").write_text(PREREG.read_text().rstrip() + "\n" +
+    (tmp / "docs" / "prereg.md").write_text(h.prereg_without_n41() +
                                             ("\n" + amendment if amendment is not None else ""))
     (tmp / "results" / "data" / "gretel_manifest.json").write_text(json.dumps(MANIFEST))
     return tmp
@@ -45,12 +44,18 @@ def test_the_slot_list_is_exactly_these_thirteen():
     assert guards.AMENDMENTS["n41"] == (guards.N41_AMENDMENT, guards.N41_SLOTS)
 
 
-def test_the_committed_prereg_has_no_n41_amendment_and_the_draft_leaves_every_slot_to_the_owner():
-    assert guards.amendment_slots(PREREG.read_text(), guards.N41_AMENDMENT) is None
-    assert guards.n41_prereg_problems(_cfgs()), "no measured N4.1 run before the owner answers"
-    draft = DRAFT.read_text()
-    slots = guards.amendment_slots(draft, guards.N41_AMENDMENT)
-    assert list(slots) == SLOTS and set(slots.values()) == {"OWNER TO SET"}
+def test_the_committed_amendment_2_is_the_owner_s_answers_and_allows_the_n41_configs():
+    """D-18, word for word in the slots the guard reads; the literal values are kept here (L-18)."""
+    text = PREREG.read_text()
+    slots = guards.amendment_slots(text, guards.N41_AMENDMENT)
+    assert [s for s in slots if s != "Full fine-tune"] == SLOTS, "the probe's slot is read by t2s full-fit (D-19)"
+    assert guards.slot_problems(slots, guards.N41_SLOTS, "N4.1") == []
+    assert guards.n41_prereg_problems(_cfgs()) == []
+    assert methods.parse_criteria(slots) == {"memory": None, "speed": None,
+                                             "quality": {"point_margin": None, "ci_margin": 2.0, "promotion": True}}
+    assert methods.parse_target(slots["Target loss"]) == 0.2125
+    assert "Qwen/Qwen2.5-1.5B-Instruct at 989aa7980e4cf806f80c7fef2b1adb7bc71aa306" in slots["Model"]
+    assert not (ROOT / "docs" / "prereg-n41-draft.md").exists(), "the draft is removed once the amendment is in"
 
 
 def test_a_prereg_without_amendment_2_refuses_every_n41_run(tmp_path):
@@ -58,7 +63,7 @@ def test_a_prereg_without_amendment_2_refuses_every_n41_run(tmp_path):
     assert problems and "Amendment 2: N4.1 LoRA vs QLoRA" in problems[0]
 
 
-def test_the_draft_pasted_unfilled_is_refused(tmp_path):
+def test_an_amendment_pasted_unfilled_is_refused(tmp_path):
     problems = guards.n41_prereg_problems(_cfgs(), _root(tmp_path, UNFILLED))
     assert len([p for p in problems if "N4.1 amendment slot" in p and "OWNER TO SET" in p]) == len(SLOTS)
 
@@ -236,4 +241,4 @@ def test_measured_n41_runs_refuse_without_the_amendment_or_on_an_unquantized_bas
     assert train.quant_problem(qlora, {"quantized": False, "linear4bit_modules": 0})
     assert train.quant_problem(qlora, {"quantized": True, "linear4bit_modules": 196}) is None
     assert train.quant_problem(lora, {"quantized": True, "linear4bit_modules": 196})
-    assert re.search(r"\bOWNER TO SET\b", DRAFT.read_text())
+    assert re.search(r"\bOWNER TO SET\b", UNFILLED)

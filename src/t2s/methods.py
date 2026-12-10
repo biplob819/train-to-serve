@@ -70,7 +70,7 @@ def parse_criteria(slots: dict[str, str]) -> dict:
         m = pattern.fullmatch(_clean(value))
         if not m:
             raise ValueError(f"slot '{label}' ({value!r}) is not '{REPORTED}' or the form in "
-                             "docs/prereg-n41-draft.md")
+                             "specs/N4.1-lora-vs-qlora/spec.md, Slot forms")
         out[key] = {name: round(float(m.group(1)) / 100, 6)}
     value = slots["Quality criterion"]
     if _reported(value):
@@ -87,7 +87,7 @@ def parse_criteria(slots: dict[str, str]) -> dict:
             key, v = "promotion", True
         else:
             raise ValueError(f"slot 'Quality criterion' part {part!r} is not one of the forms in "
-                             "docs/prereg-n41-draft.md")
+                             "specs/N4.1-lora-vs-qlora/spec.md, Slot forms")
         if q[key] not in (None, False):
             raise ValueError(f"slot 'Quality criterion' names {key} twice")
         q[key] = v

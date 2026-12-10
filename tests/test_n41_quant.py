@@ -252,7 +252,7 @@ def test_peft_check_runs_the_qlora_path_on_the_cpu():
 def test_t2s_quant_check_writes_its_report_pass_or_fail(monkeypatch, tmp_path):
     root = tmp_path / "prereg"
     (root / "docs").mkdir(parents=True)
-    (root / "docs" / "prereg.md").write_text(guards._prereg_text(guards.ROOT) + "\n" + h.amendment(h.FILLED))
+    (root / "docs" / "prereg.md").write_text(h.prereg_without_n41() + "\n" + h.amendment(h.FILLED))
     monkeypatch.setattr(guards, "ROOT", root)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     out = tmp_path / "q.json"

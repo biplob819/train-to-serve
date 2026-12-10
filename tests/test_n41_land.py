@@ -36,7 +36,7 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _prereg(slots: dict | None) -> str:
-    base = (ROOT / "docs" / "prereg.md").read_text().rstrip() + "\n"
+    base = h.prereg_without_n41()
     return base if slots is None else base + "\n" + h.amendment(slots)
 
 

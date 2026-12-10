@@ -5,7 +5,9 @@ M4 of the Tech Spec, graph row N4.1: "Memory, speed and quality table (full fine
 
 The hardware is Kaggle's GPU T4 x2: 15 GiB T4s (sm75, no bf16, no FlashAttention-2). Only one is used here. Sessions last at most 12 h, under a 30 GPU-hour weekly quota that this repo shares with the other three. The quota resets on 2026-12-12, and inference-bench has priority for up to 20 h of the new week's quota.
 
-This session builds and tests everything up to the measured run, on the CPU only. The owner's answers come first (they fill the prereg amendment, drafted in docs/prereg-n41-draft.md with every slot `OWNER TO SET`), then the build changes they ask for, a tag, and a pre-run review (L-9). Only then does the Kaggle run happen. Nothing in this session runs on Kaggle or any GPU.
+This session builds and tests everything up to the measured run, on the CPU only. The owner's answers came first (2026-12-10, D-18; they fill docs/prereg.md's "Amendment 2: N4.1 LoRA vs QLoRA"), then the build change they ask for (the full fine-tune memory-fit probe, OD-1 b), a tag, and a pre-run review (L-9). Only then does the Kaggle run happen. Nothing in this session runs on Kaggle or any GPU.
+
+**Answered 2026-12-10 (D-18):** OD-1 (b), OD-2 (a), OD-3 (a), OD-4 (a), OD-5 (a), OD-6 (a), OD-7 (a), OD-8 (c) and (d) with N = 2 points, OD-9 (a), OD-10 (a). The questions and answers, word for word, are in D-18; the probe's design is D-19. The inference-bench priority cap below was later removed by the owner (inference-bench D-14): sessions are scheduled against `kaggle quota`.
 
 ## What N2.1 and N3.1 measured (the facts this builds on)
 From results/n21 (tag `t2s-n21-v3`) and results/n31 (tag `t2s-n31-v1`), Kaggle T4:
@@ -41,7 +43,7 @@ Delivers capability TS-04. Built on the CPU in this session:
   - for a QLoRA config, the QLoRA recipe slot names the config's quant type, compute dtype and double-quantization setting;
   - and the three criterion slots parse (a criterion the report could not apply is refused before any GPU time).
 
-  `t2s quant-check` and `t2s method-report` refuse on the same check. The amendment stays a draft outside docs/prereg.md (docs/prereg-n41-draft.md) until the owner answers, so docs/prereg.md stays filled for every other node (N3.1's pattern).
+  `t2s quant-check` and `t2s method-report` refuse on the same check. Until the owner answered, the amendment was a draft outside docs/prereg.md (docs/prereg-n41-draft.md, now removed), so docs/prereg.md stayed filled for every other node (N3.1's pattern).
 - **Kaggle notebook** notebooks/kaggle/n41_lora_vs_qlora.ipynb. It reuses the N3.1 notebook's step runner word for word: `run()`, the PID-plus-start-time kill path (L-19), the bounded pipe wait, `measured()`, `_out()`, and the HF token and prereg helpers. A test checks every shared function's source against the N3.1 notebook's, so a fix in one cannot silently miss the other. New in N4.1:
   - the clone is in `/tmp/t2s-clone`, outside `/kaggle/working` (L-20);
   - the CPU count is recorded with `os.cpu_count()` and the process's CPU affinity, never `nproc` (L-21);
@@ -111,8 +113,20 @@ One saved Kaggle version on GPU T4 x2, one GPU used. Expected times come from N2
 - QLoRA: Dettmers et al., "QLoRA: Efficient Finetuning of Quantized LLMs", https://arxiv.org/abs/2305.14314 (NF4, double quantization, paged optimizers).
 - Qwen2.5-1.5B-Instruct's config.json at 989aa798 (the shapes above; the same file `t2s dist-check` reads).
 
+## Slot forms (how the guard reads Amendment 2)
+src/t2s/guards.py and src/t2s/methods.py read the slots this way; any other wording is refused, so no criterion is guessed from free text.
+- **Model**, **Global batch** and **Steps** must agree with the LoRA and QLoRA configs (the model name; the first number).
+- **Methods** must name each config's method (`LoRA`, `QLoRA`).
+- **QLoRA recipe** must name the QLoRA config's quant type (`NF4` or `FP4`), its compute dtype (`fp16`), its double quantization (`double quantization`, or `no double quantization`) and peft's k-bit preparation (`prepare_model_for_kbit_training`, or `no prepare_model_for_kbit_training`).
+- **Full fine-tune** must say `memory-fit probe` (not negated) and name the probe config's model and revision; otherwise `t2s full-fit` refuses.
+- Each criterion slot takes one of these forms:
+  - **Memory criterion**: `reported, not judged`, or `QLoRA peak allocated memory at most N% of LoRA's`
+  - **Speed criterion**: `reported, not judged`, or `QLoRA steady tokens/s at least N% of LoRA's`
+  - **Quality criterion**: `reported, not judged`, or one or more of these, joined with `; `: `QLoRA minus LoRA execution accuracy: point estimate at least -N points`, `QLoRA minus LoRA execution accuracy: 95% paired CI lower bound at least -N points`, `QLoRA passes the promotion rule against base`
+- **Target loss**: `none`, or a loss value (the first decimal number), as in Amendment 1.
+
 ## Open owner decisions
-Each has options and the builder's recommendation. None is decided by the builder, and none is answered yet. The answers fill docs/prereg-n41-draft.md, which then becomes "## Amendment 2: N4.1 LoRA vs QLoRA" in docs/prereg.md, and the questions and answers go into a decision record.
+Each has options and the builder's recommendation. None is decided by the builder. The owner answered on 2026-12-10 (D-18, word for word); the answers fill "## Amendment 2: N4.1 LoRA vs QLoRA" in docs/prereg.md, and the draft file is removed.
 
 - **OD-1 Full fine-tune** (PRD: "only if it fits on the free GPUs"). (a) Left out of N4.1; the page says it was not run, and why. (b) A memory-fit probe only: Qwen2.5-0.5B-Instruct (D-2's model for the full fine-tune) loaded for full training, one forward and backward pass on the longest micro-batch, no training. It gives a measured answer to "does it fit", and the full run is listed as later. (c) A full fine-tune of Qwen2.5-0.5B-Instruct and a LoRA run of the same 0.5B model as its pair, 1,000 steps each, both evaluated. *Recommended: (b).* It answers the PRD's condition with a number for about 10 minutes. (c) is the only like-for-like full-vs-LoRA comparison, since a 0.5B full fine-tune against the 1.5B LoRA compares two models. But it adds about 1.1-1.5 h expected (+200 min cap) in the week inference-bench has priority, and the most build work (a `full` method: fp32 master weights, every weight trainable, its own memory and lr settings). (b) and (c) both need build work, tests first, before the tag.
 - **OD-2 Model and QLoRA recipe.** (a) Qwen2.5-1.5B-Instruct at 989aa798 (N2.1's model), global batch 16 (8 x 2), 1,000 steps, with NF4, double quantization, fp16 compute dtype (the T4 has no bf16) and peft's `prepare_model_for_kbit_training` (the standard peft QLoRA recipe; it upcasts the non-4-bit weights to fp32). Everything else is N2.1's settings, the optimizer included. (b) As (a) with FP4 instead of NF4. (c) As (a) without the fp32 upcast: the embedding stays fp16 (about 445 MiB less), which is not the standard recipe. (d) As (a) plus the QLoRA paper's paged AdamW 32-bit optimizer, which makes the optimizer a second difference from LoRA. *Recommended: (a).* It is the published recipe with fp16 forced by the hardware. Only the base's precision differs from LoRA, so every difference in the table is QLoRA's.

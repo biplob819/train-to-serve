@@ -17,6 +17,8 @@ from t2s import baseline, evaluate
 ROOT = Path(__file__).resolve().parents[1]
 CFG_LORA = ROOT / "configs" / "train" / "lora_1gpu.yaml"
 CFG_QLORA = ROOT / "configs" / "train" / "qlora_1gpu.yaml"
+PREREG = ROOT / "docs" / "prereg.md"
+N41_HEADING = "## Amendment 2: N4.1 LoRA vs QLoRA"
 LORA, QLORA, BASE = "run-lora", "run-qlora", "base"
 N_ROWS = 200
 ENGINE = {"engine": "vllm", "engine_version": "0.34.0",
@@ -95,7 +97,15 @@ def write_rows(path: Path, items: list[dict]) -> None:
     Path(path).write_text("".join(json.dumps(r) + "\n" for r in items))
 
 
-# Fixture values for the guard and landing tests only: not the owner's answers, which are not given yet.
+def prereg_without_n41() -> str:
+    """The committed prereg with its Amendment 2 cut off (Amendment 1 kept), so a test can add its own Amendment 2."""
+    text = PREREG.read_text()
+    assert text.count(N41_HEADING) == 1, "the committed prereg holds the owner's Amendment 2 once (D-18)"
+    return text.split("\n" + N41_HEADING, 1)[0].rstrip() + "\n"
+
+
+# Fixture values for the guard and landing tests only, not the owner's answers (those are in docs/prereg.md, D-18):
+# the quality margin here (-3) differs from the owner's (-2) on purpose, so a test cannot pass by reading the wrong one.
 FILLED = {
     "Methods": "LoRA and QLoRA on one T4; no full fine-tune",
     "Model": "Qwen/Qwen2.5-1.5B-Instruct at 989aa798",

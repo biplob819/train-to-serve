@@ -51,9 +51,13 @@ def test_n41_pipeline_end_to_end_on_cpu(run):
         assert run[k].returncode == 0, f"{k} failed:\n{run[k].stdout[-3000:]}"
     rep = json.loads((run["results"] / "methods.json").read_text())
     assert rep["comparable"] is True, rep["problems"]
-    assert rep["simulated"] is True and rep["verdict"] == "no criteria", "the committed prereg has no Amendment 2"
+    assert rep["simulated"] is True and rep["verdict"] in ("PASS", "FAIL"), "the committed Amendment 2 judges quality"
+    assert rep["verdicts"]["memory"]["judged"] is False and rep["verdicts"]["speed"]["judged"] is False
+    assert set(rep["verdicts"]["quality"]["checks"]) == {"ci_lower_bound", "promotion_vs_base"}, "D-18: (c) and (d)"
     cl, cq = train.load_config(run["cl"]), train.load_config(run["cq"])
-    assert methods.check(run["results"], cl, cq, criteria=None, target_loss=None) == []
+    prereg = (ROOT / "docs" / "prereg.md").read_text()
+    criteria, target = methods.criteria_from_prereg(prereg), methods.target_from_prereg(prereg)
+    assert methods.check(run["results"], cl, cq, criteria=criteria, target_loss=target) == []
     assert set(rep["runs"]) == {"run-lora", "run-qlora"} and set(rep["quality"]) == {"base", "run-lora", "run-qlora"}
     for k in ("speed_ratio", "whole_run_speed_ratio", "wall_ratio", "exec_acc_diff", "exec_acc_diff_ci"):
         assert rep["qlora_vs_lora"][k] is not None, k

@@ -28,3 +28,24 @@ The owner's answers to N3.1's open decisions (OD-1 to OD-10, specs/N3.1-lora-2gp
 - **Kaggle hours**: one free Kaggle session on GPU T4 x2, run before 2026-12-12: about 1.9 h expected, capped at 6.25 h by the step budgets
 
 Amendment committed on: 2026-12-09, before any measured N3.1 run · the git SHA of this commit is the N3.1 prereg reference.
+
+## Amendment 2: N4.1 LoRA vs QLoRA
+
+The owner's answers to N4.1's open decisions (OD-1 to OD-10, specs/N4.1-lora-vs-qlora/spec.md), given in the question widget on 2026-12-10 at about 10:35Z, before any measured N4.1 run (D-18). The 5-point promotion rule and the 1-point repeat tolerance above are unchanged. Every measured N4.1 command refuses unless every slot is filled, the Methods, Model, QLoRA recipe, Global batch and Steps slots agree with the LoRA and QLoRA configs, the Full fine-tune slot names the probe config's model, and each criterion is one of the forms the report applies. The probe's single optimizer step is the builder's reading of "loaded for full training" (D-19), there for the pre-run review.
+
+- **Methods**: LoRA and QLoRA, one 1,000-step run of each on one T4 (configs/train/lora_1gpu.yaml with `--prereg n41`, and configs/train/qlora_1gpu.yaml); a full fine-tune is not trained, only probed (see Full fine-tune)
+- **Model**: Qwen/Qwen2.5-1.5B-Instruct at 989aa7980e4cf806f80c7fef2b1adb7bc71aa306, N2.1's model, for both methods
+- **QLoRA recipe**: NF4, double quantization, fp16 compute dtype (the T4 has no bf16) and peft's prepare_model_for_kbit_training (the weights that are not 4-bit upcast to fp32); everything else, the optimizer included, is N2.1's
+- **Global batch**: 16 (micro-batch 8 x accumulation 2 x 1 GPU), N2.1's
+- **Steps**: 1,000 optimizer steps in each run
+- **LoRA baseline**: re-measured in the same Kaggle session with N2.1's exact config (configs/train/lora_1gpu.yaml, `--prereg n41`); N2.1 run-a is reported as a cross-session check, not judged
+- **Repeats**: one run of each method; no retries, and a relaunch is a new run id
+- **Eval**: base, the LoRA adapter and the QLoRA adapter through one vLLM engine on the fp16 base in the same session, with N2.1's engine settings and decoding; the QLoRA adapter was trained against the NF4 base and is evaluated on the fp16 base, a limit the page states
+- **Memory criterion**: reported, not judged
+- **Speed criterion**: reported, not judged
+- **Quality criterion**: QLoRA minus LoRA execution accuracy: 95% paired CI lower bound at least -2 points; QLoRA passes the promotion rule against base
+- **Target loss**: the time and device-hours to the first step whose trailing 50-step mean training loss is at or below 0.2125 (N2.1 run-a's final loss plus 5%, N3.1's target), reported, not judged
+- **Full fine-tune**: memory-fit probe only, reported as fits or does not fit with its peak memory, not judged: Qwen/Qwen2.5-0.5B-Instruct at 7ae557604adf67be50417f59c2c2f167def9a775 loaded for full training on one T4 (fp32 weights, every weight trainable, fp16 autocast and gradient checkpointing as in N2.1), one forward and backward pass on the longest training micro-batch (micro-batch 8, sequence length 512), then one AdamW step so the optimizer's state is allocated (configs/train/fullfit_0p5b.yaml); it fits if all three finish without a CUDA out-of-memory error; nothing is saved, and a full fine-tune run is later work
+- **Kaggle hours**: one free Kaggle session on GPU T4 x2 (one GPU used), before the 2026-12-12 reset if the build and the pre-run review are done in time and `kaggle quota` covers the cap, otherwise first thing the next week: about 2.6-3.2 h expected, capped at 8.58 h by the step budgets
+
+Amendment committed on: 2026-12-10, before any measured N4.1 run · the git SHA of this commit is the N4.1 prereg reference.
