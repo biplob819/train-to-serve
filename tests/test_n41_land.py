@@ -495,13 +495,14 @@ def _failed_at(root: Path, step: str, full_fit_error=None) -> set[str]:
     """session.json failed at `step`; the files that step and the later ones (but the probe) write, to drop."""
     _edit(root / "session.json", lambda s: s.update(failed_step=step, error="RuntimeError: x", error_tail=["x"],
                                                     full_fit_error=full_fit_error))
-    later = {"train-lora": ("runs/run-lora/", "eval/"), "generate": ("eval/",), "report": ("eval/",)}[step]
+    later = {"train-qlora": ("runs/", "eval/"), "train-lora": ("runs/run-lora/", "eval/"), "generate": ("eval/",),
+             "report": ("eval/",)}[step]
     drop = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
             if p.relative_to(root).as_posix().startswith(later)}
     return drop | {"methods.json", "gold.json"}
 
 
-@pytest.mark.parametrize("step", ["train-lora", "generate", "report"])
+@pytest.mark.parametrize("step", ["train-qlora", "train-lora", "generate", "report"])
 def test_a_run_that_failed_after_prep_still_carries_the_probe(tmp_path, built, step):
     root, expect = built
     drop = _failed_at(root, step)
