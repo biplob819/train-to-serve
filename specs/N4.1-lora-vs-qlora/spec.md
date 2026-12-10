@@ -36,6 +36,7 @@ Delivers capability TS-04. Built on the CPU in this session:
   - each adapter against base: the prereg's promotion rule (reported, and judged only if OD-8 says so);
   - a verdict per criterion the owner sets (OD-6 to OD-8), parsed from the amendment. A criterion set to "reported, not judged" gives no verdict. With no criterion judged, the verdict is "reported, not judged".
 - **Comparable or no verdict** (N3.1's rule, reused): the two configs may differ only in `method`, `quant`, `prereg_amendment` and `train.time_budget_s` (`dist.comparable_problems` with a key list). Both summaries must be their configs' runs (config hash, world size 1, no wrapper, global batch). The step tokens must add up to the summaries. The runs need the same steps, probe window and data hash, and the same non-pad and padded tokens at every step. The three eval passes need the same rows in the same order, the same exclusions, one engine with the same settings and version, the same model and revision, and each adapter pass must carry its train summary's adapter sha256 (none for base). A measured QLoRA summary must say `quantized: true` with Linear4bit layers. If any of that fails, the report gives `comparable: false` with the reasons and no verdict. A missing run raises: nothing is extrapolated (L-15).
+- **Full fine-tune memory-fit probe** (OD-1 b, D-18; design D-19): configs/train/fullfit_0p5b.yaml, `t2s.fullfit` and `t2s full-fit`. Qwen2.5-0.5B-Instruct at 7ae55760 loaded for full training on the T4 (fp32, every weight trainable, N2.1's checkpointing and fp16 autocast), one forward and backward pass on the longest training micro-batch, then one fused AdamW step so the optimizer state is allocated; results/n41/full_fit.json says fits or does not fit (an out-of-memory error at load, forward, backward or the step is a result, with its stage), with both peaks, not judged; nothing is saved. Its own notebook step (15 min) after `report`; the landing checks the report against the config at the tag. `t2s train` still refuses `method: full`.
 - **Measured-run guard:** a config with `prereg_amendment: n41`, or `t2s train --prereg n41` (the LoRA run re-measured in the N4.1 session), refuses unless:
   - docs/prereg.md passes N2.1's check;
   - it holds "## Amendment 2: N4.1 LoRA vs QLoRA" with each of its 13 slots present and filled (`OWNER TO SET` counts as unfilled);
@@ -71,7 +72,7 @@ Not built in this session (each waits for an owner answer):
 - **Quality.** The QLoRA paper reports 4-bit NF4 fine-tunes matching 16-bit ones on its benchmarks. Here, the noise floor is set by the paired CI half-width (about 1.3 points on N2.1's comparison) and by the same-seed repeat (run-a vs run-b: 0.08 points).
 - **bitsandbytes on Kaggle's stack.** The latest release, bitsandbytes 0.50.2 (PyPI, 2026-08-27), ships a CUDA 13.0 library (`libbitsandbytes_cuda130.so`; Kaggle's torch is cu130). Its embedded architecture strings include `sm_75` (the T4). This was read from the wheel's files on 2026-12-10; nothing was run. The wheel's metadata needs `torch>=2.4,<3`, numpy and packaging, which Kaggle already has, so it installs with `--no-deps`. Whether it loads and trains on the T4 only the GPU will show. `t2s quant-check` in setup is the first place that would fail.
 
-## Run plan and Kaggle GPU hours (the recommended answers; each OD changes it as listed)
+## Run plan and Kaggle GPU hours (the owner's answers, D-18: the recommended options plus the OD-1 b probe)
 One saved Kaggle version on GPU T4 x2, one GPU used. Expected times come from N2.1's measured steps:
 
 | Step | Budget (min) | Expected (min) |
@@ -83,21 +84,25 @@ One saved Kaggle version on GPU T4 x2, one GPU used. Expected times come from N2
 | train-qlora | 190 (in-run guard at 150 min of training) | 70-100 (1.1x-1.6x LoRA's, a guess) |
 | generate (base, run-lora, run-qlora on one vLLM engine) | 60 | 10-14 (N2.1: 16.6 for four passes) |
 | report (score three passes, methods.json) | 20 | 1 (N2.1's score step: 0.63) |
+| full-fit (the OD-1 b probe: Qwen2.5-0.5B download of about 1 GB, fp32 load, tokenizing the training split for the longest micro-batch, one forward, backward and AdamW step) | 15 | 3-6 (an estimate; nothing like it has run here) |
 | package | 5 | 1 |
-| **Total** | **500 min = 8.33 h (the cap)** | **about 151-188 min = 2.5-3.1 h** |
+| **Total** | **515 min = 8.58 h (the cap)** | **about 154-194 min = 2.6-3.2 h** |
 
-- **Worst case: 8.33 h.** That is the sum of the step budgets, reached only if every step runs right up to its kill. Each step's kill, the in-run guards and the skip-after-failure rule keep a session under it. The in-run guard projects the run at step 25 and stops a slow one within minutes, so a slow run does not reach its budget. A realistic bad case is QLoRA near its guard: 150 min of training plus load. With every other step as expected, that is about 4.6 h.
+- **Worst case: 8.58 h.** That is the sum of the step budgets, reached only if every step runs right up to its kill. Each step's kill, the in-run guards and the skip-after-failure rule keep a session under it. The in-run guard projects the run at step 25 and stops a slow one within minutes, so a slow run does not reach its budget. A realistic bad case is QLoRA near its guard: 150 min of training plus load. With every other step as expected, that is about 4.7 h.
 - **The QLoRA guard is 150 min of training** (`time_budget_s: 9000`), not LoRA's 120. That allows QLoRA up to 2.46x LoRA's measured 3,650 s, so a slow QLoRA is measured, not cut off (a slow result is a finding, Tech Spec §9). The step budget is 190 min: 40 min over the guard, as for every training step (L-16). The guard is the one key outside the method that the two configs may differ in, and it changes no training.
-- **Device-hours** (one GPU): about 1.0 for LoRA and 1.2-1.7 for QLoRA.
-- **Changes by option:**
+- **Device-hours** (one GPU): about 1.0 for LoRA, 1.2-1.7 for QLoRA and under 0.1 for the probe.
+- **Changes by option** (as estimated before the answers; OD-1 b is now in the table above):
   - OD-1 (b) full fine-tune memory probe: +5-10 min expected, +15 min cap.
   - OD-1 (c) full fine-tune of Qwen2.5-0.5B and a LoRA run of the same model as its pair, both evaluated: +65-90 min expected (0.5B LoRA about a third of 1.5B's 62 min; a full fine-tune about 1.5-2.5x that), +200 min cap.
   - OD-3 (b) no same-session LoRA run (N2.1 run-a's numbers reused): -62 min expected, -160 min cap (cap 5.67 h).
   - OD-4 (b) a seeded QLoRA rerun: +70-100 min expected, +190 min cap. (c) two of each: +130-160 min expected, +350 min cap.
   - OD-5 (b) an HF eval on the 4-bit base: +60-90 min per pass (D-9's estimate of HF generate on a T4); (d) a 300-row HF subset on both bases: +10-15 min.
 - **Quota:** Kaggle counts session hours (N2.1 and N3.1 were logged that way). This repo used about 4.3 h in the current week: N2.1 2.63 h and N3.1 1.69 h, in docs/compute-log.md. What the other three repos used this week is not in this repo. From 2026-12-12, inference-bench may use up to 20 h of the new 30, which leaves about 10 h for the other three repos. The recommended plan's 8.33 h cap would take most of those 10 h if every step hung, though 2.5-3.1 h is expected. Hence OD-10.
+- **Quota, updated 2026-12-10 after the answers:** the owner removed inference-bench's 20 h cap (inference-bench D-14; D-18's note), so the sessions of all four repos are scheduled against `kaggle quota`. This session needs the 8.58 h cap free (2.6-3.2 h expected); the orchestrator checks `kaggle quota` before it starts. Before the 2026-12-12T00:00Z reset if the pre-run review is READY in time and the quota covers it (OD-10 a), otherwise first thing the next week.
 
 ## Only the GPU will show (for the pre-run reviewer)
+- Whether Qwen2.5-0.5B's full fine-tune fits on the T4 (the probe's answer), and how long the probe takes. The builder's estimate for its peak: about 1.9 GiB of fp32 weights, 1.9 GiB of gradients and 3.7 GiB of AdamW state, plus activations and the fp32 logits of micro-batch 8 x 512 x 151,936 (about 2.3 GiB, more in the loss), so about 10-12 GiB of the T4's 14.7 GiB. An estimate, not a measurement.
+- The probe's single AdamW step is the builder's reading of "loaded for full training" (D-19): the owner's answer said one forward and backward pass. Both peaks are reported.
 - That bitsandbytes 0.50.2 installs on Kaggle's python 3.13 / torch 2.11.0+cu130 and loads its CUDA 13 library on the T4 (`quant-check`).
 - That transformers 5.20.2 loads Qwen2.5-1.5B in 4-bit with `device_map={"": 0}`, and that peft 0.21.2's `prepare_model_for_kbit_training` accepts `gradient_checkpointing_kwargs`. The suite's peft 0.22 has renamed it `activation_checkpointing_kwargs` and warns on the old name (L-17: the versions differ).
 - QLoRA's peak memory and its rate on the T4 (the estimates above).

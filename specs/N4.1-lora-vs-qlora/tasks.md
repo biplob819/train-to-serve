@@ -7,3 +7,7 @@
 5. harness/mutate_n41.py: single-key breaks of the new guards and refusals in a scratch copy, counts recorded in RUN-STATE with the log they come from.
 6. Decision D-17 (the builder's run design), changelog `[N4.1]`, docs/kaggle.md, TS-04 proof cell (row stays `building`).
 7. Full suite, ruff, `node_converge.py N4.1`; commits per step. Not in this session: the owner's answers, the build changes they ask for (OD-1 b or c, OD-4, OD-5 b to d), the filled amendment, the tag, the pre-run review (L-9), the push, the Kaggle run, landing, the verifier.
+8. After the owner's answers (2026-12-10, D-18): record them word for word; fill Amendment 2 in docs/prereg.md (with the Full fine-tune slot) and remove the draft; D-19 for the probe's design.
+9. Tests first for the probe (config, loader, the probe on the tiny CPU model, out-of-memory at each stage, guard, command, landing, notebook step, contract checks), committed failing with the log in RUN-STATE.
+10. Build the probe: configs/train/fullfit_0p5b.yaml, src/t2s/fullfit.py, `guards.fullfit_problems`, `t2s full-fit`, land_n41's full_fit.json checks, the notebook step and budget, the prereg sha256 pin; mutate_n41 breaks for all of it.
+11. Full suite, ruff, both mutation passes, converge; the GPU-hour estimate updated in spec.md. Then a fresh pre-run review before the tag (not by the builder).

@@ -2,7 +2,7 @@
 # n31_lora_2gpu, n41_lora_vs_qlora).
 TEST = PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts=
 .PHONY: prep smoke test lint train-1gpu eval-1gpu score-1gpu land dist-check-2gpu train-2gpu scaling-2gpu land-n31 \
-	quant-check-n41 train-lora-n41 train-qlora-n41 eval-n41 method-report-n41 land-n41
+	quant-check-n41 train-lora-n41 train-qlora-n41 eval-n41 method-report-n41 full-fit-n41 land-n41
 prep:  ## download gretelai/synthetic_text_to_sql, filter, split, hash -> data/processed (network)
 	uv run python -m t2s prep --source hf --out data/processed
 smoke:  ## CPU smoke on the committed fixture -> tmp/smoke (no network)
@@ -42,6 +42,8 @@ eval-n41:  ## N4.1: three passes in one vLLM engine on the fp16 base
 	CUDA_VISIBLE_DEVICES=0 python -m t2s generate --config configs/train/lora_1gpu.yaml --prereg n41 --data data/processed --results results/n41 --engine vllm --pass base --pass run-lora=tmp/n41/run-lora/adapter --pass run-qlora=tmp/n41/run-qlora/adapter
 method-report-n41:  ## N4.1: score the three passes and write results/n41/methods.json (CPU)
 	python -m t2s method-report --config-lora configs/train/lora_1gpu.yaml --config-qlora configs/train/qlora_1gpu.yaml $(N41)
+full-fit-n41:  ## N4.1: the full fine-tune memory-fit probe, Qwen2.5-0.5B on the GPU (Kaggle; needs Amendment 2)
+	CUDA_VISIBLE_DEVICES=0 python -m t2s full-fit --config configs/train/fullfit_0p5b.yaml --data data/processed --out results/n41/full_fit.json
 land-n41:  ## N4.1: validate the Kaggle zip and land it in results/n41 (ZIP=path/to/n41_results.zip)
 	@test -n "$(ZIP)" || { echo "usage: make land-n41 ZIP=path/to/n41_results.zip"; exit 2; }
 	uv run python -m t2s land "$(ZIP)" --node N4.1
