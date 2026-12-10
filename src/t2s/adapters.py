@@ -56,7 +56,7 @@ def _walk(search: Path):
     for dirpath, dirnames, filenames in os.walk(search, followlinks=False):
         if len(Path(dirpath).parts) - base >= MAX_DEPTH:
             dirnames[:] = []
-        dirnames[:] = sorted(d for d in dirnames if not os.path.islink(os.path.join(dirpath, d)))
+        dirnames.sort()  # os.walk does not descend into a linked folder when followlinks is False
         yield dirpath, dirnames, sorted(filenames)
 
 

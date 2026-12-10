@@ -415,3 +415,61 @@ def test_an_existing_output_folder_is_never_overwritten(tmp_path):
     with pytest.raises(gate.GateError, match="exists"):
         gate.corrupt_adapter(src, tmp_path / "bad", kind="noise", seed=0, scale=None,
                              expected_sha256=gate.adapter_sha256(src))
+
+
+# ---------- added after the first break pass (harness/mutate_n51.py): checks no test held ----------
+
+
+@pytest.mark.parametrize("candidates", [[], ["run-lora", "run-lora"]])
+def test_empty_or_repeated_candidates_are_refused(n41_passes, candidates):
+    with pytest.raises(ValueError, match="distinct"):
+        _decide(n41_passes, candidates, EXP41)
+
+
+@pytest.mark.parametrize("f", ["gate.json", "serve_default.json"])
+def test_check_without_the_committed_files_says_so(n41_passes, tmp_path, f):
+    kw = {"base": "base", "candidates": ["run-lora", "run-qlora"], "expected": EXP41, "rule": "highest_exec_acc",
+          "seed": 0, "model": MODEL, "revision": REV}
+    gate.write(tmp_path, gate.decide(n41_passes, **kw))
+    (tmp_path / f).unlink()
+    assert gate.check(tmp_path, n41_passes, **kw) == [f"no {f}"]
+
+
+def _shifted(d: Path, label: str, up: int, down: int, sha: str) -> None:
+    """A pass made from base: `up` wrong rows turned right and `down` right rows turned wrong (flags consistent)."""
+    _bad_from(d / "base", d / label, sha=sha)
+    h_meta = {"label": label}
+    set_meta(d / label, **h_meta)
+    rows = read_jsonl(d / label / "predictions.jsonl")
+    for x in rows:
+        if up and x["correct"] == 0:
+            x.update(correct=1, valid=1, pred_error={"exec": "none", "valid": "none"})
+            up -= 1
+        elif down and x["correct"] == 1:
+            x["correct"] = 0
+            down -= 1
+    write_jsonl(d / label / "predictions.jsonl", rows)
+    rescore(d / label)
+
+
+def test_the_two_rules_can_pick_different_defaults(n41_passes, tmp_path):
+    """A steady gain (+300 rows) against a larger but noisier one (+900, -580 = +320): the highest execution accuracy
+    is the noisy one, the highest CI lower bound the steady one."""
+    d = _with(n41_passes, tmp_path)
+    _shifted(d, "steady", 300, 0, "a" * 64)
+    _shifted(d, "noisy", 900, 580, "b" * 64)
+    exp = {"steady": "a" * 64, "noisy": "b" * 64}
+    hi = _decide(d, ["steady", "noisy"], exp)
+    lo = _decide(d, ["steady", "noisy"], exp, rule="highest_ci_low")
+    assert hi["decisions"]["noisy"]["exec_acc"] > hi["decisions"]["steady"]["exec_acc"]
+    assert lo["decisions"]["steady"]["ci_low"] > lo["decisions"]["noisy"]["ci_low"]
+    assert hi["default"] == "noisy" and lo["default"] == "steady"
+
+
+def test_a_tie_goes_to_the_candidate_listed_first(n41_passes, tmp_path):
+    d = _with(n41_passes, tmp_path)
+    _bad_from(d / "run-lora", d / "twin", sha="c" * 64)
+    set_meta(d / "twin", label="twin")
+    exp = {"run-lora": EXP41["run-lora"], "twin": "c" * 64}
+    assert _decide(d, ["twin", "run-lora"], exp)["default"] == "twin"
+    assert _decide(d, ["run-lora", "twin"], exp)["default"] == "run-lora"

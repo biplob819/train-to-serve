@@ -330,34 +330,72 @@ def test_a_run_stopped_early_makes_its_level_invalid(benched, tmp_path):
     assert any("stopped" in x for x in rep["setups"]["single"][level]["invalid"])
 
 
-@pytest.mark.parametrize("what", ["missing run", "routes", "cell", "concurrency", "requests", "model", "simulated",
-                                  "workload", "max_tokens", "adapters"])
+# Each case breaks one thing; the message of the check that must see it is asserted (L-18).
+NOT_PLAN = {"missing run": "of 2 repeats (missing runs)", "twice": "listed twice", "plan": "not in the plan",
+            "run id": "the run id is not", "no run.json": "no raw/", "routes": "routes are not round robin",
+            "cell": "run.json cell is", "concurrency": "run.json concurrency is 99", "repeat": "run.json repeat is",
+            "model": "run.json model is", "revision": "run.json model_revision is",
+            "simulated": "run.json simulated is", "row simulated": "serve_runs simulated is",
+            "workload": "differs from the first run's", "max_tokens": "max_tokens 9", "models": "models ['x']",
+            "adapters": "adapters {'run-a'", "adapter sha": "is not a sha256", "adapter sha differs": "another run had",
+            "req ids": "request ids are not", "requests": "requests, the plan sends 6"}
+
+
+@pytest.mark.parametrize("what", list(NOT_PLAN))
 def test_a_bench_that_is_not_the_plan_is_not_comparable(benched, tmp_path, what):
     results, cfg = benched
     d = _copy(results, tmp_path)
     runs = read_jsonl(d / "serve_runs.jsonl")
-    r = next(x for x in runs if x["setup"] == "multi")
+    multi = [x for x in runs if x["setup"] == "multi"]
+    r = multi[0]
     p = d / "raw" / r["run_id"] / "run.json"
     run = json.loads(p.read_text())
+    req = d / "raw" / r["run_id"] / "requests.jsonl"
     if what == "missing run":
         runs.remove(r)
+    elif what == "twice":
+        runs.append(dict(r))
+    elif what == "plan":
+        r["setup"] = "turbo"
+    elif what == "run id":
+        shutil.copytree(d / "raw" / r["run_id"], d / "raw" / "n51-multi-other")
+        r["run_id"] = "n51-multi-other"
+    elif what == "no run.json":
+        p.unlink()
     elif what == "routes":
         r["routes"] = ["run-a"] * len(r["routes"])
+    elif what == "row simulated":
+        r["simulated"] = False
     elif what == "max_tokens":
         r["max_tokens"] = 9
+    elif what == "models":
+        r["models"] = ["x"]
     elif what == "adapters":
         r["adapters"] = {"run-a": "1" * 64}
+    elif what == "adapter sha":
+        r["adapters"] = {**r["adapters"], "run-a": "not-a-sha"}
+    elif what == "adapter sha differs":
+        r["adapters"] = {**r["adapters"], "run-a": "9" * 64}
     elif what == "workload":
         run["workload_id"] = "other"
+    elif what == "req ids":
+        rows = read_jsonl(req)
+        rows[0]["req_id"], rows[1]["req_id"] = 1, 0
+        write_jsonl(req, rows)
     elif what == "requests":
-        rows = read_jsonl(d / "raw" / r["run_id"] / "requests.jsonl")
-        write_jsonl(d / "raw" / r["run_id"] / "requests.jsonl", rows[:-1])
+        rows = read_jsonl(req)
+        write_jsonl(req, rows[:-1])
     else:
-        run[what] = {"cell": "single", "concurrency": 99, "model": "other", "simulated": False}[what]
-    p.write_text(json.dumps(run))
+        key = {"cell": "cell", "concurrency": "concurrency", "repeat": "repeat", "model": "model",
+               "revision": "model_revision", "simulated": "simulated"}[what]
+        run[key] = {"cell": "single", "concurrency": 99, "repeat": 1, "model": "other", "model_revision": "0" * 40,
+                    "simulated": False}[key]
+    if p.exists():
+        p.write_text(json.dumps(run))
     write_jsonl(d / "serve_runs.jsonl", runs)
     rep = serve.report(d, cfg, CRIT)
-    assert rep["verdict"] == "not comparable" and rep["problems"], rep["problems"]
+    assert rep["verdict"] == "not comparable", rep["problems"]
+    assert any(NOT_PLAN[what] in x for x in rep["problems"]), rep["problems"]
 
 
 def test_a_missing_setup_raises():
@@ -449,3 +487,39 @@ def test_the_criteria_come_from_the_prereg_only():
 
     assert serve.criteria_from_prereg((ROOT / "docs" / "prereg.md").read_text()) is None
     assert serve.criteria_from_prereg(prereg_with_n51({"Overhead threshold": "at most 15%"}))["threshold"] == 0.15
+
+
+# ---------- added after the first break pass (harness/mutate_n51.py): checks no test held ----------
+
+
+@pytest.mark.parametrize(("path", "value", "match"), [
+    ("simulated", "yes", "simulated"), ("gate.candidates", {}, "candidates"),
+    ("gate.bad.scale", 2.0, "scale"), ("gate.bad.corruption", "scaled", "scale"),
+])
+def test_more_config_values_are_refused(tmp_path, path, value, match):
+    import yaml
+
+    data = yaml.safe_load(SERVE_CONFIG.read_text())
+    *head, last = path.split(".")
+    node = data
+    for k in head:
+        node = node[k]
+    node[last] = value
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump(data))
+    with pytest.raises(serve.ConfigError, match=match):
+        serve.load_config(p)
+
+
+def test_a_bench_never_writes_over_an_earlier_one(tmp_path):
+    (tmp_path / "raw" / serve.run_id("base", 1, 0)).mkdir(parents=True)
+    with pytest.raises(serve.BenchError, match="already"):
+        serve.bench_setup(small_cfg(), _train_cfg(), "base", prompts(), tmp_path, adapter_dirs={}, adapter_sha={},
+                          engine="mock", workload_id="w")
+
+
+def test_a_bench_with_too_few_prompts_is_refused(tmp_path):
+    with pytest.raises(serve.ConfigError, match="prompts"):
+        serve.bench_setup(small_cfg(), _train_cfg(), "base", prompts(7), tmp_path, adapter_dirs={}, adapter_sha={},
+                          engine="mock", workload_id="w")
+    assert not (tmp_path / "raw").exists()

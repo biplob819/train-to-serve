@@ -228,8 +228,6 @@ def _adapters() -> list[Break]:
     })
     for key, old, new in (
             ("follow-links", "os.walk(search, followlinks=False)", "os.walk(search, followlinks=True)"),
-            ("link-dirs", "        dirnames[:] = sorted(d for d in dirnames if not os.path.islink(os.path.join(dirpath, d)))",
-             "        dirnames[:] = sorted(dirnames)"),
             ("removed", "            tried += [f\"{lab}: {x} ({src})\" for x in p]\n            shutil.rmtree(dest, ignore_errors=True)\n",
              "            tried += [f\"{lab}: {x} ({src})\" for x in p]\n"),
             ("zip-first", 'key=lambda kp: (kp[0] != "zip", str(kp[1])))', 'key=lambda kp: (kp[0] == "zip", str(kp[1])))'),
