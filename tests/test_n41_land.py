@@ -1,0 +1,348 @@
+"""`t2s land --node N4.1`: the owner's n41 zip is untrusted input, under D-10's rules (land.py's zip checks, N4.1's
+layout). Then the contract, from the tag: the session (one T4, bitsandbytes recorded), the smoke report,
+quant_check.json passed, each run's summary against its config at the tag (a 4-bit base for QLoRA), the three eval
+passes, and methods.json recomputed from the landed files. A failed step lands partial and may hold nothing a later
+step writes. Fixtures are hand-made (no training): tests/n41_helpers."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+
+import n41_helpers as h
+import pytest
+
+from t2s import cli, guards, land_n41, methods, registry, train
+
+ROOT = Path(__file__).resolve().parents[1]
+TAG = "t2s-n41-v1"
+GPUS = ["Tesla T4, 580.178.04, 15360 MiB", "Tesla T4, 580.178.04, 15360 MiB"]
+SMOKE = {"n": 4, "problems": [], "engine_version": "0.34.0",
+         "base": ["SELECT 1", "SELECT 2", "DELETE FROM t", "SELECT 4"],
+         "zero": ["SELECT 1", "SELECT 2", "DELETE FROM t", "SELECT 4"],
+         "random": ["SELECT 1", "x", "DELETE FROM t", "SELECT 4"]}
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    cmd = ["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+           "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+    return subprocess.run(cmd, cwd=repo, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _prereg(slots: dict | None) -> str:
+    base = (ROOT / "docs" / "prereg.md").read_text().rstrip() + "\n"
+    return base if slots is None else base + "\n" + h.amendment(slots)
+
+
+def _repo(r: Path, slots: dict | None = h.FILLED) -> Path:
+    for rel in ("configs/train/lora_1gpu.yaml", "configs/train/qlora_1gpu.yaml", "configs/task.yaml",
+                "docs/graph/catalog.tsv", "docs/compute-log.md", "harness/gates.tsv",
+                "results/data/gretel_manifest.json"):
+        (r / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, r / rel)
+    (r / "docs" / "prereg.md").write_text(_prereg(slots))
+    _git(r, "init", "-q")
+    _git(r, "add", "-A")
+    _git(r, "commit", "-q", "-m", "fixture")
+    _git(r, "tag", TAG)
+    return r
+
+
+@pytest.fixture(scope="module")
+def repo(tmp_path_factory):
+    return _repo(tmp_path_factory.mktemp("repo41"))
+
+
+def _edit(path: Path, fn):
+    obj = json.loads(path.read_text())
+    fn(obj)
+    path.write_text(json.dumps(obj, indent=2))
+
+
+def _results(tmp: Path, expect) -> Path:
+    res = tmp / "n41"
+    cl, cq = expect.cfg_lora, expect.cfg_qlora
+    steps = int(cl["train"]["max_steps"])
+    summaries = h.fake_runs(res, cl, cq, steps=steps)
+    with registry.Registry(res / "registry.sqlite") as reg:
+        for label, cfg in ((h.LORA, cl), (h.QLORA, cq)):
+            rid = reg.start_run(registry.RunRecord(
+                method=cfg["method"], model=cfg["model"]["name"], gpus=1, dist_backend="none", seq_len=512,
+                micro_batch=8, grad_accum=2, lr=0.0002, seed=0, data_hash=expect.data_hash,
+                config_hash=train.config_hash(cfg), git_sha=expect.tag_commit, simulated=False, config_json="{}"))
+            summaries[label].update(run_id=rid, data_hash=expect.data_hash, simulated=False)
+            (res / "runs" / label / "train_summary.json").write_text(json.dumps(summaries[label], indent=2))
+    h.fake_eval(res, summaries)
+    (res / "gold.json").write_text(json.dumps({"n": h.N_ROWS, "excluded": {}}))
+    (res / "smoke.json").write_text(json.dumps(SMOKE))
+    (res / "quant_check.json").write_text(json.dumps({
+        "ok": True, "problems": [], "cuda": True, "quantized": True, "linear4bit_modules": 14,
+        "quant": train.quantization_kwargs(cq), "versions": {"bitsandbytes": "0.50.2"}}))
+    rep = methods.report(res, cl, cq, criteria=expect.criteria, target_loss=expect.target_loss)
+    methods.write(res / "methods.json", rep)
+    session = {"provider": "kaggle", "tag": TAG, "commit": expect.tag_commit, "driver_cuda": 13.0, "gpus": GPUS,
+               "cuda_visible_devices": "0", "cuda_device_order": "PCI_BUS_ID", "kernel_python": "3.13.16",
+               "kernel_packages": {"torch": "2.11.0+cu130", "transformers": "5.20.2", "peft": "0.21.2",
+                                   "accelerate": "1.15.0", "datasets": "4.8.5", "bitsandbytes": "0.50.2",
+                                   "torchao_removed": "0.10.0"},
+               "vllm": "vllm==0.34.0", "cpu_count": 4, "cpu_affinity": [0, 1, 2, 3],
+               "steps_min": {"setup": 4.0, "vllm-smoke": 3.4, "prep": 0.7, "train-lora": 62.0, "train-qlora": 80.0,
+                             "generate": 12.0, "report": 1.0},
+               "prereg_sha256": expect.prereg_sha256, "failed_step": None, "error": None, "error_tail": None,
+               "session_hours": 2.73, "finished_at": "2026-12-12T10:00:00Z"}
+    (res / "session.json").write_text(json.dumps(session, indent=2))
+    (res / "pip-freeze.txt").write_text("torch==2.11.0+cu130\nbitsandbytes==0.50.2\n")
+    (res / "pip-freeze-vllm.txt").write_text("vllm==0.34.0\n")
+    return res
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory, repo):
+    expect = replace(land_n41.expectations(repo, TAG), data_hash="d" * 64, n_eval=h.N_ROWS)
+    return _results(tmp_path_factory.mktemp("n41-template"), expect), expect
+
+
+@pytest.fixture()
+def built(tmp_path, template):
+    root, expect = template
+    copy = tmp_path / "built" / "n41"
+    shutil.copytree(root, copy)
+    return copy, expect
+
+
+def _zip(root: Path, out: Path, prefix: str = "n41", drop=(), extra=()) -> Path:
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(root.rglob("*")):
+            rel = p.relative_to(root).as_posix()
+            if p.is_file() and rel not in drop:
+                z.writestr(f"{prefix}/{rel}", p.read_bytes())
+        for name, data in extra:
+            z.writestr(name, data)
+    return out
+
+
+def _land(tmp_path, root, expect, **zkw):
+    target = tmp_path / "landing-repo"
+    target.mkdir(exist_ok=True)
+    (target / "harness").mkdir(exist_ok=True)
+    shutil.copy(ROOT / "harness" / "gates.tsv", target / "harness" / "gates.tsv")
+    z = _zip(root, tmp_path / "n41_results.zip", **zkw)
+    return land_n41.land(z, target, expect=expect), target
+
+
+def test_a_valid_zip_lands_in_results_n41(tmp_path, built):
+    root, expect = built
+    out, target = _land(tmp_path, root, expect)
+    assert out.problems == [] and out.landed and out.status == "full", out.problems
+    landed = target / "results" / "n41"
+    assert (landed / "methods.json").is_file() and (landed / "eval" / "run-qlora" / "predictions.jsonl").is_file()
+    info = json.loads((landed / "LANDING.json").read_text())
+    assert info["status"] == "full" and info["tag"] == TAG and info["tool"] == "t2s land --node N4.1"
+    assert set(info["run_ids"]) == {"run-lora", "run-qlora"}
+    assert "N4.1" in out.log_row and "T4" in out.log_row
+    assert any("tests/test_n41_methods_run.py" in c for c in out.next_commands)
+    assert land_n41.format_outcome(out).startswith("PASS")
+
+
+def test_an_existing_run_is_never_overwritten(tmp_path, built):
+    root, expect = built
+    target = tmp_path / "landing-repo"
+    (target / "results" / "n41").mkdir(parents=True)
+    (target / "results" / "n41" / "x").write_text("old")
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and "already holds a run" in out.problems[0]
+
+
+@pytest.mark.parametrize("suffix", guards.WEIGHT_SUFFIXES)
+def test_weights_are_refused(tmp_path, built, suffix):
+    root, expect = built
+    out, _ = _land(tmp_path, root, expect, extra=[(f"n41/runs/run-qlora/adapter_model{suffix}", b"w")])
+    assert not out.landed and any("weights" in p for p in out.problems)
+
+
+@pytest.mark.parametrize("name, needle", [("n31/session.json", "top-level folder n41/"),
+                                          ("n41/runs/run-full/train_summary.json", "unexpected file"),
+                                          ("n41/eval/base-chat/meta.json", "unexpected file"),
+                                          ("n41/notes.txt", "unexpected file")])
+def test_bad_names_are_refused(tmp_path, built, name, needle):
+    root, expect = built
+    out, _ = _land(tmp_path, root, expect, extra=[(name, b"{}")])
+    assert not out.landed and any(needle in p for p in out.problems), out.problems
+
+
+@pytest.mark.parametrize("rel", land_n41.REQUIRED_FILES)
+def test_each_required_file_is_required_in_a_full_run(tmp_path, built, rel):
+    root, expect = built
+    out, _ = _land(tmp_path, root, expect, drop={rel})
+    assert not out.landed and any(rel in p for p in out.problems), (rel, out.problems)
+
+
+# Its own list (L-18): dropping a key from land_n41.SESSION_KEYS cannot drop its test too.
+SESSION_REQUIRED = ["provider", "tag", "commit", "prereg_sha256", "failed_step", "error", "gpus", "driver_cuda",
+                    "cuda_visible_devices", "cuda_device_order", "kernel_python", "kernel_packages", "vllm",
+                    "cpu_count", "steps_min", "session_hours", "finished_at"]
+
+
+@pytest.mark.parametrize("key", SESSION_REQUIRED)
+def test_each_session_key_is_required(tmp_path, built, key):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s.pop(key))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and f"session.json has no {key}" in out.problems, (key, out.problems)
+
+
+@pytest.mark.parametrize("package", ["torch", "transformers", "peft", "accelerate", "bitsandbytes", "torchao_removed"])
+def test_each_kernel_package_version_is_required(tmp_path, built, package):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s["kernel_packages"].pop(package))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any("kernel_packages lacks" in p for p in out.problems), (package, out.problems)
+
+
+@pytest.mark.parametrize("key, value, needle", [
+    ("commit", "0" * 40, "session commit"), ("tag", "t2s-n41-v0", "session tag"),
+    ("prereg_sha256", "0" * 64, "session prereg_sha256"), ("provider", "colab", "session provider"),
+    ("cuda_visible_devices", "0,1", "session cuda_visible_devices"),
+    ("cuda_device_order", "FASTEST_FIRST", "session cuda_device_order"),
+    ("gpus", ["Tesla P100, 1, 16280 MiB"], "session gpus"), ("gpus", [], "session gpus"),
+    ("cpu_count", "1 vCPU", "session cpu_count"), ("session_hours", -1, "session_hours"),
+])
+def test_a_session_that_is_not_this_run_is_refused(tmp_path, built, key, value, needle):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s.__setitem__(key, value))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith(needle) for p in out.problems), (key, out.problems)
+
+
+@pytest.mark.parametrize("label, key, value, needle", [
+    ("run-qlora", "simulated", True, "simulated"), ("run-lora", "config_hash", "0" * 64, "config_hash"),
+    ("run-qlora", "data_hash", "e" * 64, "data_hash"), ("run-qlora", "model_revision", "f" * 40, "model_revision"),
+    ("run-qlora", "world_size", 2, "world_size"), ("run-lora", "fp16", False, "fp16"),
+    ("run-qlora", "method", "lora", "method"), ("run-lora", "method", "qlora", "method"),
+    ("run-qlora", "quantized", False, "quantized"), ("run-qlora", "linear4bit_modules", 0, "linear4bit_modules"),
+    ("run-lora", "quantized", True, "quantized"), ("run-qlora", "quant", None, "quant"),
+    ("run-qlora", "gpu_samples", 0, "gpu_samples"),
+])
+def test_a_run_summary_that_is_not_this_run_is_refused(tmp_path, built, label, key, value, needle):
+    root, expect = built
+    _edit(root / "runs" / label / "train_summary.json", lambda s: s.__setitem__(key, value))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith(f"train_summary {label} {needle} ") for p in out.problems), \
+        (label, key, out.problems)
+
+
+@pytest.mark.parametrize("key, value", [("ok", False), ("problems", ["no Linear4bit"]), ("cuda", False),
+                                        ("quantized", False), ("linear4bit_modules", 0)])
+def test_a_failed_quant_check_is_refused_in_a_full_run(tmp_path, built, key, value):
+    root, expect = built
+    _edit(root / "quant_check.json", lambda d: d.update({key: value}))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith(f"quant_check.json {key} ") for p in out.problems), out.problems
+
+
+def test_a_quant_check_of_another_recipe_is_refused(tmp_path, built):
+    root, expect = built
+    _edit(root / "quant_check.json", lambda d: d["quant"].update(bnb_4bit_quant_type="fp4"))
+    out, _ = _land(tmp_path, root, expect)
+    assert any(p.startswith("quant_check.json quant ") for p in out.problems), out.problems
+
+
+def test_a_failed_smoke_is_refused_in_a_full_run(tmp_path, built):
+    root, expect = built
+    _edit(root / "smoke.json", lambda d: d.update(zero=["x", "y", "z", "w"]))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith("smoke: ") for p in out.problems), out.problems
+
+
+def test_the_eval_set_size_is_the_tag_s(tmp_path, built):
+    root, expect = built
+    out, _ = _land(tmp_path, root, replace(expect, n_eval=3579))
+    assert any(p.startswith("eval base: 200 rows") for p in out.problems), out.problems
+
+
+def test_an_edited_method_report_is_refused(tmp_path, built):
+    root, expect = built
+    _edit(root / "methods.json", lambda d: d["qlora_vs_lora"].__setitem__("speed_ratio", 2.0))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith("methods.json qlora_vs_lora.speed_ratio") for p in out.problems)
+
+
+def test_registry_run_ids_must_be_the_summaries(tmp_path, built):
+    root, expect = built
+    _edit(root / "runs" / "run-qlora" / "train_summary.json", lambda s: s.__setitem__("run_id", "someone-else"))
+    out, _ = _land(tmp_path, root, expect)
+    assert any("registry.sqlite has no run 'someone-else'" in p for p in out.problems), out.problems
+
+
+def test_a_failed_step_lands_partial_with_only_earlier_files(tmp_path, built):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s.update(failed_step="train-qlora", error="BudgetExceeded: slow",
+                                                    error_tail=["slow"]))
+    drop = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+            if p.relative_to(root).as_posix().startswith(("runs/run-qlora/", "eval/"))} | {"methods.json", "gold.json"}
+    out, target = _land(tmp_path, root, expect, drop=drop)
+    assert out.landed and out.status == "partial", out.problems
+    assert json.loads((target / "results" / "n41" / "LANDING.json").read_text())["status"] == "partial"
+    assert "PARTIAL" in out.log_row and any("not produced" in n for n in out.notes)
+
+
+@pytest.mark.parametrize("failed, later", [("train-qlora", "runs/run-qlora/train_summary.json"),
+                                           ("train-lora", "registry.sqlite"),
+                                           ("generate", "eval/base/predictions.jsonl"),
+                                           ("generate", "methods.json"),
+                                           ("prep", "runs/run-lora/step_tokens.jsonl"),
+                                           ("setup", "smoke.json")])
+def test_a_partial_zip_with_a_later_step_s_file_is_refused_by_name(tmp_path, built, failed, later):
+    root, expect = built
+    _edit(root / "session.json", lambda s: s.update(failed_step=failed, error="x", error_tail=["x"]))
+    out, _ = _land(tmp_path, root, expect)
+    assert not out.landed and any(p.startswith(later) for p in out.problems), (failed, later, out.problems)
+
+
+def test_the_steps_a_partial_run_may_have_failed_at_are_the_notebook_s():
+    nb = json.loads((ROOT / "notebooks" / "kaggle" / "n41_lora_vs_qlora.ipynb").read_text())
+    code = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
+    for step in land_n41.FAILABLE_STEPS:
+        assert f'"{step}"' in code, step
+    assert land_n41.FAILABLE_STEPS == ("setup", "vllm-smoke", "prep", "train-lora", "train-qlora", "generate",
+                                       "report", "package")
+
+
+def test_a_prereg_edited_after_the_tag_is_refused(tmp_path, built):
+    root, expect = built
+    out, _ = _land(tmp_path, root, replace(expect, prereg_now_sha256="0" * 64))
+    assert any("prereg" in p and "differs" in p for p in out.problems)
+
+
+def test_a_tag_whose_prereg_has_no_amendment_2_is_refused(tmp_path_factory):
+    r = _repo(tmp_path_factory.mktemp("none"), slots=None)
+    with pytest.raises(land_n41.Refused, match="Amendment 2"):
+        land_n41.expectations(r, TAG)
+
+
+def test_a_tag_whose_amendment_has_an_unfilled_slot_is_refused(tmp_path_factory):
+    r = _repo(tmp_path_factory.mktemp("half"), slots={**h.FILLED, "Repeats": "OWNER TO SET"})
+    with pytest.raises(land_n41.Refused, match=re.escape("prereg at t2s-n41-v1") + ".*Repeats"):
+        land_n41.expectations(r, TAG)
+
+
+def test_expectations_come_from_the_tag(repo):
+    e = land_n41.expectations(repo, TAG)
+    assert e.criteria == methods.parse_criteria(h.FILLED) and e.target_loss == 0.2125
+    assert train.config_hash(e.cfg_qlora) == train.config_hash(train.load_config(h.CFG_QLORA))
+    assert e.cfg_lora["method"] == "lora" and e.tag_commit == _git(repo, "rev-parse", TAG)
+    assert e.n_eval == json.loads((ROOT / "results" / "data" / "gretel_manifest.json").read_text())["counts"]["eval"]
+
+
+def test_the_cli_dispatches_by_node(tmp_path, built, repo, capsys):
+    root, _ = built
+    z = _zip(root, tmp_path / "n41_results.zip")
+    code = cli.main(["land", str(z), "--node", "N4.1", "--repo", str(repo)])
+    out = capsys.readouterr().out
+    assert code == 1 and "REFUSED" in out and "data_hash" in out, "the fixture's made-up data hash is not the tag's"
