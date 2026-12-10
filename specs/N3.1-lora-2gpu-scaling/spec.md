@@ -159,7 +159,7 @@ Each has options and the builder's recommendation; none was decided by the build
 
 ## For the write-up (pre-run review of t2s-n31-v1, minors with no code change)
 These go into the N3.1 page and case study as stated limits:
-- **Checkpoint saves sit inside the steady window (minor 1).** Both runs save a checkpoint every 250 steps, which puts saves at steps 250, 500 and 750 inside steps 26 to 1,000. N2.1 did the same. The save time counts in both R_2 and R_1. The write-up says so and gives the save times if the run files show them.
+- **Checkpoint saves sit inside the steady window (minor 1).** Both runs save a checkpoint every 250 steps, which puts saves at steps 250, 500, 750 and 1,000 inside steps 26 to 1,000 (the window ends when training returns, after the step-1,000 save). N2.1 did the same. The save time counts in both R_2 and R_1. The write-up says so and gives the save times if the run files show them.
 - **The fp16 base under DDP first runs in train-2gpu itself (minor 4, in the reviewer's words).** "The dist-check's tiny model has an fp32 base, so DDP over the frozen fp16 base with fp32 LoRA is first run in train-2gpu itself. N2.1 showed that fp16-base plus fp32-LoRA path on a T4, DDP buckets only the trainable fp32 LoRA weights, and a failure there would show in the first minutes and land partial, so nothing is needed before the run." The measured run went through it with no failure (RUN-STATE, "Result").
 - **Losses will not match bit for bit (minor 6; reworded after the re-check).** The main cause is LoRA dropout (0.05):
   - on 2 GPUs, both ranks start from seed 0, so their dropout streams are identical and the two micro-batches of a step get the same masks;

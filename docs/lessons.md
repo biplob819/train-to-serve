@@ -200,3 +200,7 @@ It also found:
 - The notebook clones into `CLONE_DIR = "/tmp/t2s-clone"`. Only the two zips and `WORK` (`/kaggle/working/n31`: the adapters and checkpoints, which are wanted in the saved output and never go into git) are left in `/kaggle/working`. `stale_outputs` checks the clone folder as well.
 - tests/test_n31_notebook.py `test_the_clone_is_made_outside_the_saved_working_dir` checks the setting. `test_a_run_leaves_no_clone_and_no_git_in_the_saved_working_dir` runs every cell end to end, with the notebook's own paths moved under a temp folder, a local remote at the tag, a stand-in kernel Python and nvidia-smi. It runs once clean, once with a failed training step and once with an unreviewed prereg, and checks that no `.git` and no `results/` is in the saved folder. Putting the clone back under `/kaggle/working` fails both tests (break `N-clone-outside`).
 - After the Kaggle run, list the version's saved output before calling the run clean, and treat any file there other than the zips and `n31/` as a finding.
+
+## L-21: `nproc` reported 1 vCPU because OMP_NUM_THREADS was already 1 (N3.1 verifier)
+- **What happened:** the N3.1 notebook set `OMP_NUM_THREADS=1` and later recorded the CPU count with `nproc`. GNU `nproc` honours OMP_NUM_THREADS, so session.json says "1 vCPU" on a 4-vCPU host.
+- **Rule:** record the CPU count with `os.cpu_count()` (or `nproc --all`), never with a probe that reads the thread-limit variables, and check it against the CPU affinity the topology probe records.
