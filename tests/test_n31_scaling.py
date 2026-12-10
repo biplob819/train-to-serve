@@ -278,3 +278,12 @@ def test_step_token_lists_of_different_lengths_are_not_the_same_training():
     problems = scaling.pair_problems(one, short, "on 1 GPU", "on 2")
     assert problems == ["step_tokens: 5 steps on 1 GPU, 4 on 2: not the same micro-batches"], problems
     assert scaling.pair_problems(one, {"summary": summary, "step_tokens": list(steps)}, "a", "b") == []
+
+
+def test_summaries_that_disagree_on_steps_are_not_the_same_training_even_with_equal_step_lists():
+    """The steps check on its own: since M-e, step lists of different lengths are refused first, so this case keeps
+    the lists equal and changes only a summary's step count."""
+    steps = [{"step": s, "tokens": 100 + s, "padded_tokens": 200 + s} for s in range(1, 6)]
+    one = {"summary": {"steps": 5, "probe_steps": 2, "data_hash": "d"}, "step_tokens": steps}
+    two = {"summary": {"steps": 6, "probe_steps": 2, "data_hash": "d"}, "step_tokens": list(steps)}
+    assert scaling.pair_problems(one, two, "on 1 GPU", "on 2") == ["steps: 5 on 1 GPU, 6 on 2"]

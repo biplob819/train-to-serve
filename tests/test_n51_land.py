@@ -295,6 +295,12 @@ def test_an_adapter_report_with_another_sha256_is_refused(tmp_path, built, repo)
     _refused(tmp_path, root, expect, repo, "adapters.json run-2gpu")
 
 
+def test_an_adapter_report_with_an_extra_adapter_is_refused(tmp_path, built, repo):
+    root, expect = built
+    _edit(root / "adapters.json", lambda a: a["adapters"].update({"run-b": {"sha256": "1" * 64}}))
+    _refused(tmp_path, root, expect, repo, "adapters.json holds")
+
+
 def test_an_adapter_report_that_failed_is_refused(tmp_path, built, repo):
     root, expect = built
     _edit(root / "adapters.json", lambda a: a.update(ok=False))
@@ -302,7 +308,8 @@ def test_an_adapter_report_that_failed_is_refused(tmp_path, built, repo):
 
 
 @pytest.mark.parametrize(("key", "value"), [("source_sha256", "0" * 64), ("corruption", "negated"), ("seed", 1),
-                                            ("source", "run-qlora"), ("sha256", EXPECTED["run-a"]), ("label", "x")])
+                                            ("source", "run-qlora"), ("sha256", EXPECTED["run-a"]), ("label", "x"),
+                                            ("scale", 2.0), ("simulated", True)])
 def test_a_bad_adapter_record_that_is_not_the_configs_recipe_is_refused(tmp_path, built, repo, key, value):
     root, expect = built
     _edit(root / "bad_adapter.json", lambda b: b.update({key: value}))
@@ -347,6 +354,18 @@ def test_a_full_run_missing_a_setup_is_refused(tmp_path, built, repo):
     _refused(tmp_path, root, expect, repo, "base-again")
 
 
+def test_a_serving_report_that_says_the_bench_is_not_the_plan_is_refused_even_when_it_recomputes(tmp_path, built,
+                                                                                                   repo):
+    root, expect = built
+    rows = h.read_jsonl(root / "serve_runs.jsonl")
+    for r in rows:
+        if r["setup"] == "base-again":
+            shutil.rmtree(root / "raw" / r["run_id"])
+    h.write_jsonl(root / "serve_runs.jsonl", [r for r in rows if r["setup"] != "base-again"])
+    serve.write(root, serve.report(root, expect.serve_cfg, expect.criteria, expect.train_cfg))
+    _refused(tmp_path, root, expect, repo, "serving.json: the bench is not the plan")
+
+
 # ---------- a failed step lands partial ----------
 
 
@@ -378,6 +397,29 @@ def test_a_partial_run_holding_a_later_steps_file_is_refused(tmp_path, built, re
         (root / f).unlink()
     out = _land(tmp_path, root, expect, repo)
     assert not out.landed and any("gate.json" in p for p in out.problems), out.problems
+
+
+def test_a_partial_run_holding_a_later_benchs_raw_run_is_refused(tmp_path, built, repo):
+    root, expect = built
+    _fail(root, "bench-single")
+    rows = h.read_jsonl(root / "serve_runs.jsonl")
+    for r in rows:
+        if r["setup"] == "base-again":
+            shutil.rmtree(root / "raw" / r["run_id"])
+    h.write_jsonl(root / "serve_runs.jsonl", [r for r in rows if r["setup"] in ("base", "single")])
+    (root / "serving.json").unlink()
+    out = _land(tmp_path, root, expect, repo)
+    assert not out.landed and any(p.startswith("raw/n51-multi-") and "bench-multi" in p for p in out.problems), \
+        out.problems
+
+
+def test_a_serving_report_after_a_failed_bench_is_refused(tmp_path, built, repo):
+    """The last bench failed after writing all its runs: the raw runs are its own, serving.json is a later step's."""
+    root, expect = built
+    _fail(root, "bench-base-again")
+    out = _land(tmp_path, root, expect, repo)
+    assert not out.landed and any(p.startswith("serving.json") and "serve-report" in p for p in out.problems), \
+        out.problems
 
 
 def test_a_run_that_failed_at_setup_lands_partial_with_its_session_only(tmp_path, built, repo):
