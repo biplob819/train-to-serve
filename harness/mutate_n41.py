@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Single-key break check (L-10, L-11, L-13, L-18) of N4.1's new guards, checks and refusals.
+
+The runner is harness/mutate_n31.py's (a scratch copy of the committed tree, this checkout's .venv, no bytecode, no
+pytest cache, HF_HUB_OFFLINE=1, a lock, one log per break); only the break list is N4.1's. Each break changes one
+thing and runs the tests that should notice: CAUGHT when a test fails, SURVIVED when they all pass, ERROR when pytest
+cannot collect, TIMEOUT when the run outlives --timeout.
+
+    python3 harness/mutate_n41.py --work <scratch dir>             # green baseline, then every break
+    python3 harness/mutate_n41.py --work <dir> --only T-quant-type
+    python3 harness/mutate_n41.py --check                          # every break applies exactly once; nothing runs
+    python3 harness/mutate_n41.py --list
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from mutate_n31 import Break, _b, _off, _span, _without, main  # noqa: E402
+
+QUANT_T, G_T, M_T, P_T, NB_T, L_T = (
+    "tests/test_n41_quant.py", "tests/test_n41_guards.py", "tests/test_n41_methods.py", "tests/test_n41_pipeline.py",
+    "tests/test_n41_notebook.py", "tests/test_n41_land.py")
+TR, G, M, CLI, L, D = ("src/t2s/train.py", "src/t2s/guards.py", "src/t2s/methods.py", "src/t2s/cli.py",
+                       "src/t2s/land_n41.py", "src/t2s/dist.py")
+NB = "notebooks/kaggle/n41_lora_vs_qlora.ipynb"
+
+# The tests' own lists (L-18), repeated here so a key dropped from the code's list is still broken one at a time.
+QUANT_BNB_KEYS = ["load_in_4bit", "bnb_4bit_quant_type", "bnb_4bit_use_double_quant", "bnb_4bit_compute_dtype"]
+N41_SLOTS = ["Methods", "Model", "QLoRA recipe", "Global batch", "Steps", "LoRA baseline", "Repeats", "Eval",
+             "Memory criterion", "Speed criterion", "Quality criterion", "Target loss", "Kaggle hours"]
+METHOD_KEYS = ["method", "quant", "prereg_amendment", "train.time_budget_s"]
+ENGINE_KEYS = ["engine_version", "engine_args", "sampling"]
+SESSION_KEYS = ["provider", "tag", "commit", "prereg_sha256", "failed_step", "error", "gpus", "driver_cuda",
+                "cuda_visible_devices", "cuda_device_order", "kernel_python", "kernel_packages", "vllm", "cpu_count",
+                "steps_min", "session_hours", "finished_at"]
+KERNEL_PACKAGES = ["torch", "transformers", "peft", "accelerate", "bitsandbytes", "torchao_removed"]
+
+
+def _offs(file: str, tests: tuple[str, ...], prefix: str, lines: dict[str, str]) -> list[Break]:
+    """`if` lines turned to `if False:` (a second line, after a newline, is kept as it is)."""
+    out = []
+    for key, line in lines.items():
+        first, *rest = line.split("\n", 1)
+        out.append(_b(f"{prefix}-{key}", file, line, _off(first) + ("\n" + rest[0] if rest else ""), *tests))
+    return out
+
+
+def breaks() -> list[Break]:
+    out: list[Break] = []
+    add = out.append
+    # ---- the QLoRA config, the 4-bit load and the quantization check (t2s.train)
+    bnb = _span(TR, "QUANT_BNB_KEYS = (", ")")
+    for k in QUANT_BNB_KEYS:
+        add(_b(f"T-bnb-key-{k}", TR, bnb, _without(bnb, k), QUANT_T))
+    add(_b("T-kbit-key", TR, 'QUANT_KEYS = (*QUANT_BNB_KEYS, "prepare_kbit_training")', "QUANT_KEYS = QUANT_BNB_KEYS",
+           QUANT_T))
+    add(_b("T-methods-full", TR, 'METHODS = ("lora", "qlora")', 'METHODS = ("lora", "qlora", "full")', QUANT_T))
+    out += _offs(TR, (QUANT_T,), "T", {
+        "method-known": '    if cfg.get("method") not in METHODS:',
+        "quant-on-lora": "        if quant is not None:",
+        "quant-block": "    if not isinstance(quant, dict):",
+        "load-in-4bit": '    if quant["load_in_4bit"] is not True:',
+        "quant-type": '    if quant["bnb_4bit_quant_type"] not in QUANT_TYPES:',
+        "compute-dtype": '    if quant["bnb_4bit_compute_dtype"] not in COMPUTE_DTYPES:',
+        "bools": "        if not isinstance(quant[key], bool):",
+        "qlora-one-gpu": '    if int(cfg.get("gpus", 0)) != 1:',
+        "quant-device-cuda": "    if not torch.cuda.is_available():\n        raise RuntimeError(\"a 4-bit",
+        "place-skip": ('    if getattr(model, "is_loaded_in_4bit", False) or getattr(model, "is_loaded_in_8bit", '
+                       'False):'),
+        "kbit-prep": '    if cfg.get("method") == "qlora" and cfg["quant"]["prepare_kbit_training"]:',
+        "quant-problem-lora": "    if four:",
+        "quant-check-method": '    if cfg.get("method") != "qlora":\n        rep["problems"].append(f"quant-check',
+        "quant-check-cuda": "    elif not cuda:",
+    })
+    # Lines whose `if` is not the first line, or that end in a comment: written out
+    add(_b("T-quant-missing", TR, "    missing = [k for k in QUANT_KEYS if k not in quant]\n    if missing:",
+           "    missing = [k for k in QUANT_KEYS if k not in quant]\n    if False:", QUANT_T))
+    add(_b("T-quant-mismatch-raised", TR, "    if problem := quant_problem(cfg, facts):  # before the registry",
+           "    if False:  # before the registry", QUANT_T, G_T))
+    add(_b("T-quant-unknown", TR, '    unknown = sorted(set(quant) - set(QUANT_KEYS))\n    if unknown:',
+           '    unknown = sorted(set(quant) - set(QUANT_KEYS))\n    if False:', QUANT_T))
+    add(_b("T-kbit-flag", TR, ' and cfg["quant"]["prepare_kbit_training"]:', ":", QUANT_T))
+    add(_b("T-bnb-config-passed", TR, '{"quantization_config": bnb_config(cfg), ', "{", QUANT_T))
+    add(_b("T-device-map", TR, '"device_map": {"": _quant_device()}', '"device_map": "auto"', QUANT_T))
+    add(_b("T-linear4bit-module", TR, 'type(mod).__module__.startswith("bitsandbytes")', "True", QUANT_T))
+    add(_b("T-quant-problem-qlora", TR, '        if cfg["simulated"] or (facts["quantized"] and '
+                                        'facts["linear4bit_modules"] > 0):', "        if True:", QUANT_T, G_T))
+    add(_b("T-quant-problem-both", TR, '(facts["quantized"] and facts["linear4bit_modules"] > 0)',
+           '(facts["quantized"] or facts["linear4bit_modules"] > 0)', QUANT_T))
+    add(_b("T-summary-method", TR, '"method": cfg["method"], "quant": quantization_kwargs(cfg), **facts,',
+           '"method": "lora", "quant": quantization_kwargs(cfg), **facts,', P_T))
+    # ---- the N4.1 amendment guard (t2s.guards)
+    slots = _span(G, "N41_SLOTS = (", ")")
+    for label in N41_SLOTS:
+        add(_b(f"G-slot-key-{label.lower().replace(' ', '-')}", G, slots, _without(slots, label), G_T))
+    add(_b("G-registered", G, ', "n41": (N41_AMENDMENT, N41_SLOTS)}', "}", G_T))
+    add(_b("G-base-prereg-first", G, "    problems = prereg_problems(text)\n    section = amendment_slots(text, "
+                                     "N41_AMENDMENT)",
+           "    problems = []\n    section = amendment_slots(text, N41_AMENDMENT)", G_T))
+    add(_b("G-slots-checked", G, '    problems += slot_problems(section, N41_SLOTS, "N4.1")', "    pass", G_T))
+    add(_b("G-configs-checked", G, "        problems += [p for p in _n41_config_problems(section, cfg) if p not in "
+                                   "problems]", "        pass", G_T))
+    add(_b("G-lora-pattern", G, r'r"(?<!Q)LoRA\b"', r'r"LoRA\b"', G_T))
+    add(_b("G-negation-read", G, "    return m.group(1) is None", "    return True", G_T))
+    add(_b("G-criteria-parsed", G, "        methods.parse_criteria(section)\n", "", G_T))
+    add(_b("G-target-parsed", G, '        methods.parse_target(section["Target loss"])', "        pass", G_T))
+    add(_b("G-dispatch", G, '        check = n41_prereg_problems if amendment == "n41" else n31_prereg_problems',
+           "        check = n31_prereg_problems", G_T))
+    out += _offs(G, (G_T,), "G", {
+        "amendment-absent": "    if section is None:\n        return [*problems,",
+        "methods": '    if not re.search(pattern, slots["Methods"]):',
+        "recipe-lora-skip": '    if method != "qlora":\n        return problems',
+        "quant-type": '    if not re.search(rf"\\b{qtype}\\b", recipe, re.IGNORECASE):',
+        "compute-dtype": '    if not re.search(rf"\\b(?:{dtype}|{short})\\b", recipe, re.IGNORECASE):',
+        "recipe-flags": "        if _names(recipe, phrase) is not q[key]:",
+        "unknown-amendment": "    if amendment not in AMENDMENTS:\n        raise RefusedRun(f\"unknown prereg amendment",
+    })
+    add(_b("G-measured-n41", G, '    problems = n41_prereg_problems(cfgs, root)\n    if problems:\n        raise '
+                                'RefusedRun("measured N4.1', '    problems = n41_prereg_problems(cfgs, root)\n    if '
+                                'False:\n        raise RefusedRun("measured N4.1', G_T))
+    # ---- the method report (t2s.methods)
+    mk = _span(M, "METHOD_KEYS = (", ")")
+    for k in METHOD_KEYS:
+        add(_b(f"M-method-key-{k}", M, mk, _without(mk, k), M_T, QUANT_T))
+    ek = _span(M, "ENGINE_KEYS = (", ")")
+    for k in ENGINE_KEYS:
+        add(_b(f"M-engine-key-{k}", M, ek, _without(ek, k), M_T))
+    add(_b("D-allowed", D, "    allowed = tuple(allowed)", "    allowed = tuple(DIST_KEYS)", M_T, QUANT_T))
+    add(_b("M-configs-compared", M, "dist.comparable_problems(cfg_lora, cfg_qlora,",
+           "dist.comparable_problems(cfg_lora, cfg_lora,", M_T))
+    add(_b("M-run-problems", M, "        problems += scaling._run_problems(label, runs[label], cfg) + "
+                                "_method_problems(label, runs[label], cfg)",
+           "        problems += _method_problems(label, runs[label], cfg)", M_T))
+    add(_b("M-method-problems", M, "        problems += scaling._run_problems(label, runs[label], cfg) + "
+                                   "_method_problems(label, runs[label], cfg)",
+           "        problems += scaling._run_problems(label, runs[label], cfg)", M_T))
+    add(_b("M-pair", M, '    problems += scaling.pair_problems(runs[LORA], runs[QLORA], "for LoRA", "for QLoRA")',
+           "    pass", M_T))
+    add(_b("M-quant-problem", M, "    elif problem := train.quant_problem(", "    elif problem := None and "
+                                                                           "train.quant_problem(", M_T))
+    add(_b("M-pred-errors", M, "        problems += baseline.pred_error_problems(lab, p)", "        pass", M_T))
+    add(_b("M-extracted", M, 'generate.extract_sql(g["text"]) != x["prediction"]', "False", M_T))
+    add(_b("M-memory-ratio", M, '"memory_ratio": _ratio(qa, la)', '"memory_ratio": _ratio(la, qa)', M_T))
+    add(_b("M-speed-steady", M, '"speed_ratio": _ratio(qo["steady_tokens_per_s"], lo["steady_tokens_per_s"])',
+           '"speed_ratio": _ratio(qo["tokens_per_s"], lo["tokens_per_s"])', M_T))
+    add(_b("M-diff-ci-order", M, "promote.paired_bootstrap_ci(lc, qc, seed=seed)",
+           "promote.paired_bootstrap_ci(qc, lc, seed=seed)", M_T))
+    add(_b("M-verdict-memory", M, 'v["value"] <= c["max_ratio"]', 'v["value"] >= c["max_ratio"]', M_T))
+    add(_b("M-verdict-speed", M, 'v["value"] >= c["min_ratio"]', 'v["value"] <= c["min_ratio"]', M_T))
+    add(_b("M-verdict-ci-lower", M, 'vs["exec_acc_diff_ci"][0] >= -c["ci_margin"]',
+           'vs["exec_acc_diff"] >= -c["ci_margin"]', M_T))
+    add(_b("M-verdict-point", M, 'vs["exec_acc_diff"] >= -c["point_margin"]',
+           'vs["exec_acc_diff_ci"][0] >= -c["point_margin"]', M_T))
+    add(_b("M-verdict-promotion", M, 'checks["promotion_vs_base"] = bool(vs_base[QLORA]["promote"])',
+           'checks["promotion_vs_base"] = bool(vs_base[LORA]["promote"])', M_T))
+    add(_b("M-verdict-all", M, '        verdict = "PASS" if all(v["pass"] for v in verdicts.values() if v["judged"]) '
+                               'else "FAIL"', '        verdict = "PASS"', M_T))
+    add(_b("M-final-window", M, "FINAL_WINDOW = 50", "FINAL_WINDOW = 5", M_T))
+    add(_b("M-parse-reported", M, "    return _clean(value).lower() == REPORTED", "    return False", M_T, G_T))
+    add(_b("M-parse-ratio", M, "        out[key] = {name: round(float(m.group(1)) / 100, 6)}",
+           "        out[key] = {name: float(m.group(1))}", G_T))
+    add(_b("M-parse-margin-sign", M, '            key, v = "point_margin", -float(m.group(1)) + 0.0',
+           '            key, v = "point_margin", float(m.group(1))', G_T))
+    add(_b("M-parse-unknown-part", M, "            raise ValueError(f\"slot 'Quality criterion' part {part!r}",
+           "            continue\n            raise ValueError(f\"slot 'Quality criterion' part {part!r}", G_T))
+    add(_b("M-margin-negative-only", M, '_MARGIN = r"at least (-\\d+(?:\\.\\d+)?|0(?:\\.0+)?) points?"',
+           '_MARGIN = r"at least -?(\\d+(?:\\.\\d+)?) points?"', G_T))
+    add(_b("M-target-amendment-2", M, "    return guards.amendment_slots(text, guards.N41_AMENDMENT)",
+           "    return guards.amendment_slots(text)", M_T))
+    add(_b("M-check-recomputes", M, '    scaling._diff(committed, json.loads(json.dumps(fresh)), "", out, '
+                                    '"methods.json")', "    pass", M_T))
+    add(_b("M-quality-rows", M, "    for r in baseline.quality_rows(summary, scores):", "    for r in []:", P_T))
+    out += _offs(M, (M_T,), "M", {
+        "methods-sides": '    if cfg_lora.get("method") != "lora" or cfg_qlora.get("method") != "qlora":',
+        "summary-method": '    if s.get("method") != cfg["method"]:',
+        "summary-quant": '    if s.get("quant") != train.quantization_kwargs(cfg):',
+        "measured-memory": "            if not _num(rank.get(key)):",
+        "eval-rows": '        if [x["id"] for x in p] != ids:',
+        "eval-exclusions": '        if {str(x["id"]): x["excluded"] for x in p if x["excluded"]} != excluded:',
+        "scores-follow": "        if not baseline._close({k: committed.get(k) for k in scores[lab]}, scores[lab]):",
+        "meta-adapter": '        if meta.get("adapter_sha256") != want:',
+        "meta-style": '        if meta.get("style") != STYLE:',
+        "meta-model": "            if meta.get(key) != value:",
+        "engine-compared": "                if meta.get(key) != metas[BASE].get(key):",
+        "not-comparable": '    if not comparable:\n        verdict = "not comparable"',
+        "no-criteria": '    elif criteria is None:\n        verdict = "no criteria"',
+        "target-none": '    if re.match(r"\\s*none\\b", value, re.IGNORECASE):\n        return None',
+        "parse-duplicate": "        if q[key] not in (None, False):",
+    })
+    # ---- the CLI calls the guards before anything loads (t2s.cli)
+    add(_b("C-quant-check-guard", CLI, '    guards.check_amendment("n41", [cfg])\n', "", G_T))
+    add(_b("C-method-report-guards", CLI, '    guards.check_amendment("n41", [cl, cq])\n    prepared = data.read_prepared('
+                                          'Path(a.data))\n    guards.check_measured_run(cl, prepared, amendment="n41")\n'
+                                          '    guards.check_measured_run(cq, prepared, amendment="n41")\n',
+           "    prepared = data.read_prepared(Path(a.data))\n", G_T))
+    add(_b("C-generate-prereg", CLI, "    guards.check_measured_run(cfg, prepared, amendment=a.prereg)\n    rows = "
+                                     "prepared", "    guards.check_measured_run(cfg, prepared)\n    rows = prepared",
+           G_T))
+    add(_b("C-method-report-exit", CLI, '    return 1 if not rep["comparable"] else 0', "    return 0", P_T))
+    add(_b("C-land-tag", CLI, '    tag = mod.TAG if a.node != "N2.1" and a.tag == land.TAG else a.tag',
+           "    tag = a.tag", L_T))
+    # ---- the landing (t2s.land_n41)
+    keys = _span(L, "SESSION_KEYS = (", ")")
+    for k in SESSION_KEYS:
+        add(_b(f"L-session-key-{k}", L, keys, _without(keys, k), L_T))
+    pk = _span(L, "KERNEL_PACKAGES = (", ")")
+    for k in KERNEL_PACKAGES:
+        add(_b(f"L-kernel-{k}", L, pk, _without(pk, k), L_T))
+    for k, text in (("method", '("method", cfg["method"]), '), ("quant", '("quant", train.quantization_kwargs(cfg)), '),
+                    ("quantized", ', ("quantized", q)'), ("qc-ok", '("ok", True), '),
+                    ("qc-problems", '("problems", []), '), ("qc-cuda", '("cuda", True), '),
+                    ("qc-quantized", '("quantized", True),'),
+                    ("qc-quant", ',\n                      ("quant", train.quantization_kwargs(expect.cfg_qlora))')):
+        add(_b(f"L-key-{k}", L, text, "", L_T))
+    add(_b("L-method-run-called", L, "               + _method_run_problems(lab, ts, cfgs[lab]))", "               )",
+           L_T))
+    add(_b("L-n31-run-called", L, "lambda lab=lab, ts=ts: n31._run_problems(lab, ts, cfgs[lab], expect)",
+           "lambda lab=lab, ts=ts: []", L_T))
+    add(_b("L-later-step", L, "        rep.problems += n31.later_files_problems(root, failed_at, FAILABLE_STEPS, "
+                              "written_by)", "        pass", L_T))
+    add(_b("L-by-smoke", L, '"smoke.json": "vllm-smoke", ', "", L_T))
+    add(_b("L-by-registry", L, '"registry.sqlite": "train-lora",', "", L_T))
+    add(_b("L-by-methods", L, ', "methods.json": "report"}', "}", L_T))
+    add(_b("L-by-predictions", L, '"predictions.jsonl": "report"', '"predictions.jsonl": "generate"', L_T))
+    add(_b("L-run-step", L, 'RUN_STEP = {LORA: "train-lora", QLORA: "train-qlora"}',
+           'RUN_STEP = {LORA: "train-lora", QLORA: "train-lora"}', L_T))
+    add(_b("L-required", L, '        rep.problems += [f"missing {f}: a full run writes it" for f in REQUIRED_FILES if f '
+                            'not in have]', "        pass", L_T))
+    add(_b("L-required-eval-samples", L, "for f in EVAL_FILES), EVAL_SAMPLES)", "for f in EVAL_FILES))", L_T))
+    add(_b("L-smoke-checked", L, 'lambda d, e: [f"smoke: {x}" for x in generate.smoke_report_problems(d)]',
+           "lambda d, e: []", L_T))
+    add(_b("L-methods-checked", L, '            return found\n        _guard(rep.problems, "methods.json", _methods)',
+           '            return []\n        _guard(rep.problems, "methods.json", _methods)', L_T))
+    add(_b("L-registry", L, '        _guard(rep.problems, "registry.sqlite", lambda: n31._registry_problems(root, '
+                            'summaries, expect, cfgs))', "        pass", L_T))
+    add(_b("L-gpus-empty", L, "        if not isinstance(gpus, list) or not gpus or not all(",
+           "        if not isinstance(gpus, list) or not all(", L_T))
+    out += _offs(L, (L_T,), "L", {
+        "visible": '    if s.get("cuda_visible_devices", "0") != "0":',
+        "order": '    if s.get("cuda_device_order", "PCI_BUS_ID") != "PCI_BUS_ID":',
+        "t4": "        elif any(expect.gpu_name not in g for g in gpus):",
+        "linear4bit": "    if not isinstance(n, int) or isinstance(n, bool) or (n <= 0 if q else n != 0):",
+        "qc-linear4bit": "    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:",
+        "report-checked": "            if passed(step):",
+        "missing-after-pass": "        elif not full and passed(step):",
+        "eval-rows": "                if n != expect.n_eval:",
+        "prereg-now": "    if expect.prereg_now_sha256 != expect.prereg_sha256:",
+        "tag-amendment": "    if slots is None:\n        raise Refused(",
+        "tag-prereg": "    if problems:\n        raise Refused([f\"prereg at {tag}",
+    })
+    add(_b("L-cpu-count", L, '    if "cpu_count" in s and not (isinstance(s["cpu_count"], int)',
+           '    if False and not (isinstance(s["cpu_count"], int)', L_T))
+    # ---- the notebook (the committed .ipynb, JSON-escaped; its tests read it)
+    for key, old, new in (("one-gpu", r'CUDA_VISIBLE_DEVICES\"] = \"0\"', r'CUDA_VISIBLE_DEVICES\"] = \"0,1\"'),
+                          ("clone-outside", r'CLONE_DIR = \"/tmp/t2s-clone\"', r'CLONE_DIR = \"/kaggle/working\"'),
+                          ("prereg-sha", "assert got == PREREG_SHA256", "assert got or PREREG_SHA256"),
+                          ("prereg-unset", "PREREG_SHA256 = None", 'PREREG_SHA256 = \\"0\\"'),
+                          ("omp-one", r'OMP_NUM_THREADS\"] = \"1\"', r'OMP_NUM_THREADS\"] = \"4\"'),
+                          ("bnb-no-deps", r'-m pip install -q --no-deps \"{BNB_SPEC}\"', r'-m pip install -q \"{BNB_SPEC}\"'),
+                          ("quant-check", "-m t2s quant-check --config configs/train/qlora_1gpu.yaml --out "
+                                          "results/n41/quant_check.json", "-m t2s peft-check --config "
+                                                                          "configs/train/qlora_1gpu.yaml"),
+                          ("torchao-removed", "{PY} -m pip uninstall -y -q torchao", "true"),
+                          ("lora-prereg", "--config configs/train/lora_1gpu.yaml --prereg n41 --data data/processed "
+                                          "--label run-lora", "--config configs/train/lora_1gpu.yaml --data "
+                                                              "data/processed --label run-lora"),
+                          ("generate-engine", "--engine vllm --pass base", "--engine hf --pass base"),
+                          ("prefix", "--out {out} --prefix n41", "--out {out}"),
+                          ("stale", "    if stale := stale_outputs():", "    if False:"),
+                          ("stale-prefix", r'n.startswith(\"n41\")', r'n.startswith(\"n31\")'),
+                          ("cpu-count", r'\"cpu_count\": os.cpu_count(),', r'\"cpu_count\": 1,'),
+                          ("budget-qlora", r'\"train-qlora\": 190', r'\"train-qlora\": 160'),
+                          ("shared-runner", "seen |= _descendants(p.pid)", "seen |= set()")):
+        add(_b(f"N-{key}", NB, old, new, NB_T))
+    return out
+
+
+if __name__ == "__main__":
+    sys.exit(main(make=breaks, doc=__doc__))

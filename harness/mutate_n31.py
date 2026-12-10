@@ -307,8 +307,9 @@ def check(items: list[Break]) -> list[str]:
     return problems
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+def main(argv: list[str] | None = None, make=None, doc: str | None = None) -> int:
+    """`make` builds the break list (default: N3.1's); harness/mutate_n41.py passes its own."""
+    ap = argparse.ArgumentParser(description=(doc or __doc__).split("\n\n")[0])
     ap.add_argument("--work", type=Path, help="scratch folder (outside the repo)")
     ap.add_argument("--only", nargs="*", help="break ids to run")
     ap.add_argument("--list", action="store_true")
@@ -316,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=int, default=600, help="seconds per pytest run")
     ap.add_argument("--no-baseline", action="store_true", help="skip the green baseline (not for a counted pass)")
     args = ap.parse_args(argv)
-    items = breaks()
+    items = (make or breaks)()
     if args.list:
         for b in items:
             print(f"{b.id}\t{b.file}\t{' '.join(b.tests)}")
