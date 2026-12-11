@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 623" width="1200" height="623" role="img" aria-label="Train to Serve: system design">
+<title>Train to Serve: system design</title><style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:13px;fill:#191919}
+.t{font-weight:600}.small{font-size:11px;fill:#555555}.gt{font-weight:700;font-size:14px}
+.box{stroke-width:1.5}.built{fill:#eef5fd;stroke:#257de0}.nb{fill:#ffffff;stroke:#8a8a8a;stroke-dasharray:6 4}
+.cpu{fill:#f4f4f4;stroke:#666666}.gpu{fill:#eef5fd;stroke:#257de0}.data{fill:#e8f8f3;stroke:#00a888}
+.out{fill:#fff1e8;stroke:#f47230}
+.grp{fill:none;stroke-width:1.2;stroke-dasharray:2 3;stroke:#8a8a8a}.grp.lane{stroke:none}
+.arrow{stroke:#444444;stroke-width:1.5;fill:none;marker-end:url(#head)}
+</style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444444"/></marker></defs>
+<rect x="0" y="0" width="1200" height="623" fill="#ffffff"/>
+<text class="gt" x="16" y="24">Train to Serve: system design</text>
+<text class="small" x="16" y="42">One small model on one or two free Kaggle GPUs. The path from training to a served, gated adapter;</text>
+<text class="small" x="16" y="57">the dashed boxes are what a larger deployment would add, and none of them is built here.</text>
+<rect class="grp lane" x="24" y="66" width="432" height="511" rx="10"/>
+<text class="gt" x="36" y="86">Built here: train, evaluate, promote, serve</text>
+<rect class="grp lane" x="464" y="66" width="352" height="511" rx="10"/>
+<text class="gt" x="476" y="86">Records, checks and results</text>
+<rect class="grp lane" x="824" y="66" width="372" height="511" rx="10"/>
+<text class="gt" x="836" y="86">Not built here</text>
+<path class="arrow" d="M240.0,175 V199"/>
+<path class="arrow" d="M240.0,272 V296"/>
+<text class="small" x="246.0" y="289.0">adapters</text>
+<path class="arrow" d="M240.0,369 V393"/>
+<text class="small" x="246.0" y="386.0">scores</text>
+<path class="arrow" d="M240.0,466 V490"/>
+<text class="small" x="246.0" y="483.0">default adapter</text>
+<path class="arrow" d="M440,236.5 H460.0 V236.5 H478"/>
+<path class="arrow" d="M440,527.5 H460.0 V527.5 H478"/>
+<path class="arrow" d="M640.0,492 V468"/>
+<path class="arrow" d="M440,333.5 H460.0 V333.5 H478"/>
+<rect class="box built" x="40" y="104" width="400" height="71" rx="6"/>
+<text class="t" x="50" y="127">Prepare the data</text>
+<text x="50" y="144">open synthetic text-to-SQL set, licence checked</text>
+<text x="50" y="161">filtered, split with a seed, hashed</text>
+<rect class="box built" x="40" y="201" width="400" height="71" rx="6"/>
+<text class="t" x="50" y="224">Train: LoRA or QLoRA</text>
+<text x="50" y="241">PEFT adapters on a small open model</text>
+<text x="50" y="258">one GPU, or two GPUs with PyTorch DDP</text>
+<rect class="box built" x="40" y="298" width="400" height="71" rx="6"/>
+<text class="t" x="50" y="321">Evaluate on held-out data</text>
+<text x="50" y="338">vLLM generation for the base and each adapter</text>
+<text x="50" y="355">execution accuracy and valid SQL in SQLite</text>
+<rect class="box built" x="40" y="395" width="400" height="71" rx="6"/>
+<text class="t" x="50" y="418">Promote: a pre-registered gate</text>
+<text x="50" y="435">gain, paired interval and a validity guard</text>
+<text x="50" y="452">blocks a corrupted adapter, picks a default</text>
+<rect class="box built" x="40" y="492" width="400" height="71" rx="6"/>
+<text class="t" x="50" y="515">Serve: one vLLM server</text>
+<text x="50" y="532">the base model plus several adapters</text>
+<text x="50" y="549">multi-LoRA, requests routed by adapter name</text>
+<rect class="box built" x="480" y="201" width="320" height="71" rx="6"/>
+<text class="t" x="490" y="224">Run registry</text>
+<text x="490" y="241">every run in a run registry (SQLite):</text>
+<text x="490" y="258">config, data hash, seed, adapter hash</text>
+<rect class="box built" x="480" y="298" width="320" height="71" rx="6"/>
+<text class="t" x="490" y="321">Landing check</text>
+<text x="490" y="338">each GPU run&#x27;s outputs checked against</text>
+<text x="490" y="355">the pinned code and thresholds</text>
+<rect class="box built" x="480" y="395" width="320" height="71" rx="6"/>
+<text class="t" x="490" y="418">Dashboard (GitHub Pages)</text>
+<text x="490" y="435">static page from committed results,</text>
+<text x="490" y="452">every number traced to its file</text>
+<rect class="box built" x="480" y="492" width="320" height="71" rx="6"/>
+<text class="t" x="490" y="515">Serving latency benchmark</text>
+<text x="490" y="532">closed-loop load, held-out prompts</text>
+<text x="490" y="549">end-to-end and first-token latency</text>
+<rect class="box nb" x="840" y="104" width="340" height="71" rx="6"/>
+<text class="t" x="850" y="127">Model registry with sign-off</text>
+<text x="850" y="144">versioned adapters, approvals</text>
+<text x="850" y="161">and rollback</text>
+<rect class="box nb" x="840" y="201" width="340" height="54" rx="6"/>
+<text class="t" x="850" y="224">Multi-node training</text>
+<text x="850" y="241">more than one machine</text>
+<rect class="box nb" x="840" y="298" width="340" height="54" rx="6"/>
+<text class="t" x="850" y="321">Live-traffic canary</text>
+<text x="850" y="338">the gate runs on held-out data only</text>
+<rect class="box nb" x="840" y="395" width="340" height="54" rx="6"/>
+<text class="t" x="850" y="418">Tuned LoRA kernels for the GPU</text>
+<text x="850" y="435">default kernels were used</text>
+<rect class="box nb" x="840" y="492" width="340" height="54" rx="6"/>
+<text class="t" x="850" y="515">Autoscaling serving replicas</text>
+<text x="850" y="532">more servers as load grows</text>
+<rect class="box built" x="16" y="597" width="14" height="14" rx="3"/>
+<text class="small" x="36" y="608">built and tested here (Kaggle T4)</text>
+<rect class="box nb" x="277.0" y="597" width="14" height="14" rx="3"/>
+<text class="small" x="297.0" y="608">not built here</text>
+</svg>

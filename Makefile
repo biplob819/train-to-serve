@@ -66,3 +66,12 @@ serve-report:  ## N5.1: p50/p95 per setup and level and the multi-LoRA overhead 
 land-n51:  ## N5.1: validate the Kaggle zip and land it in results/n51 (ZIP=path/to/n51_results.zip)
 	@test -n "$(ZIP)" || { echo "usage: make land-n51 ZIP=path/to/n51_results.zip"; exit 2; }
 	uv run python -m t2s land "$(ZIP)" --node N5.1
+# N6.1 dashboard: site/index.html from committed results only (t2s.site); site-check fails on a stale page.
+.PHONY: site site-check diagrams
+site:
+	uv run python -m t2s.site build
+site-check:
+	uv run python -m t2s.site check
+# N6.1 diagrams: docs/assets/system-design.svg, architecture.svg and dataflow.svg from t2s.diagrams.
+diagrams:
+	uv run python -m t2s.diagrams build
