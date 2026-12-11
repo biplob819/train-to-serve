@@ -131,7 +131,7 @@ NUM = re.compile(r"(?<![\w.])[-+−]?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?")
 IDENT = re.compile(
     r"\b[NW]\d\.\d\b|\b[DL]-\d+\b|\b\d{8}T\d{6}(?:-[0-9a-f]{8})?\w*|\b\d{4}-\d{2}-\d{2}(?:T[\d:]+Z?)?|"
     r"\b\d{1,2}:\d{2}(?::\d{2})?Z?|\bv?\d+\.\d+\.\d+(?:[-+][\w.]+)?|\b\d+(?:\.\d+)?B\b|"
-    r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b|[\w-]*\d+[\w-]*-[A-Za-z][\w-]*|\b[A-Za-z]+\d+[\w.]*")
+    r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b|[\w-]*\d+[\w-]*-[A-Za-z][\w-]*|\b[A-Za-z]\w*-[\w-]*\d[\w-]*|\b[A-Za-z]+\d+[\w.]*")
 
 
 def numbers_in(text: str) -> list[str]:
@@ -156,8 +156,9 @@ def test_the_number_check_matches_whole_numbers_to_the_shown_decimals():
     c = Corpus([548.1, 0.849269638723963, 1324.1447264409999, 1.3843477061106277, 3579.0, -0.698519139])
     assert unsourced(["548.1", "0.849", "0.85", "1,324", "+138.4%", "3,579", "-0.70", "0.7"], c) == []
     # a fragment, a wrong rounding, a wrong digit, too many decimals
-    assert unsourced(["48.1", "0.848", "0.8493", "1,325", "+138.5%", "357", "-0.69"], c) == [
-        "48.1", "0.848", "0.8493", "1,325", "+138.5%", "357", "-0.69"]
+    assert unsourced(["48.1", "0.848", "0.8494", "1,325", "+138.5%", "357", "-0.69"], c) == [
+        "48.1", "0.848", "0.8494", "1,325", "+138.5%", "357", "-0.69"]
+    assert unsourced(["0.8493"], c) == []  # 0.849269... to four decimals
 
 
 def test_the_number_check_catches_an_invented_number_in_the_real_corpus():

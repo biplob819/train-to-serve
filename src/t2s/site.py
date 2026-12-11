@@ -267,7 +267,8 @@ def loss_chart(pg: Page) -> str:
     out.append("</svg>")
     caption = (f"Loss at every optimizer step, from each run's per-step metrics. The frame runs from zero loss at the "
                f"bottom to {pg.n(top, '/*/loss', '.3f', agg='max')} at the top (the highest loss of any run, at its "
-               f"first steps), and from the first step to step {pg.n(srcs[0], '/-1/step', ',d')} across.")
+               f"first steps), and from the first step to step {pg.n(srcs[0], '/-1/step', ',d')} across. The runs lie almost "
+               f"on top of one another; untick boxes to compare them.")
     return "".join(out), caption
 
 

@@ -215,7 +215,7 @@ def test_what_the_results_show_is_on_the_page_in_the_case_study_and_the_readme_a
 # ---- rule 5: plain operational lessons ----------------------------------------------------------------------------------
 
 WORKFLOW = re.compile(r"orchestrat|\bsessions?\b|verifier|reviewer|\bbuilder\b|blocker|\bminors?\b|question widget|"
-                      r"pre-run review|\bnode\b|\b[NW]\d\.\d\b", re.IGNORECASE)
+                      r"pre-run review|(?<![-\w])node\b|\b[NW]\d\.\d\b", re.IGNORECASE)
 
 
 def test_lessons_and_rendered_text_are_plain_operational_words():
@@ -299,7 +299,7 @@ def test_the_page_and_readme_show_the_system_design_first():
 
 ACRONYMS = {"CUDA", "NCCL", "TTFT", "TPOT", "JSON", "YAML", "PEFT", "NVIDIA", "HTML", "DDP", "GPU", "GPUS", "CPU",
             "SQL", "FSDP", "MIB", "LORA", "QLORA", "SQLITE", "README", "PRD", "AWQ", "NF4", "CSS", "SVG", "GIF",
-            "HTTP", "API", "PCIE"}
+            "HTTP", "API", "PCIE", "RLHF"}
 
 
 def caps(text: str) -> set[str]:
