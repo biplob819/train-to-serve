@@ -361,23 +361,81 @@ def test_how_i_built_it_exists_is_linked_and_reads_plainly():
     assert not re.search(r"orchestrat|question widget", text, re.IGNORECASE)
 
 
-# ---- rule 7: the system design diagram ---------------------------------------------------------------------------------
+# ---- rule 7: the system design diagram, the decision view (owner's review of 2026-12-11) -----------------------------
+# "The system design and architecture diagram looks similar. Arch diagram audience is Tech. System design is for PM
+# and AI architect." The system design shows the decisions, their trade-offs and outcomes in words; the architecture
+# (tests/test_n61_docs.py) shows the components, interfaces and data with their pinned versions.
 
 LEGEND = {"built": "built and tested here (Kaggle T4 or laptop)", "nb": "not built here"}
 
 
-def test_the_system_design_shows_the_train_evaluate_promote_serve_path_and_what_is_not_built():
+def boxes_text(name: str) -> dict[str, str]:
+    """Each box's visible text, title and lines joined by spaces, by box id."""
+    _, boxes = diagrams.BUILDERS[name]()
+    return {b.id: " ".join([b.title, *b.lines]) for b in boxes}
+
+
+def test_the_system_design_is_the_decision_view():
     _, boxes = diagrams.BUILDERS["system-design.svg"]()
-    text = " ".join(svg_texts("system-design.svg"))
-    for part in ("Train", "Evaluate", "Promote", "Serve", "LoRA", "QLoRA", "DDP", "run registry", "vLLM",
-                 "multi-LoRA", "latency benchmark", "Dashboard"):
-        assert part in text, part
-    assert {b.kind for b in boxes} == {"built", "nb"}
-    nb = " ".join(b.title for b in boxes if b.kind == "nb").lower()
-    for part in ("registry", "autoscaling", "multi-node", "canary"):
-        assert part in nb, part
+    text = " ".join(" ".join(svg_texts("system-design.svg")).split())
+    title = (ROOT / "docs" / "assets" / "system-design.svg").read_text()
+    assert "decisions" in re.search(r"<title>(.*?)</title>", title).group(1)
+    for part in ("Job to be done", "tune a small open model for one task", "serve it cheaply",
+                 "How to train", "LoRA on one GPU", "DDP on two GPUs", "QLoRA",
+                 "How to know it is better", "held-out", "promotion gate", "set before any run", "blocks",
+                 "How to serve", "one adapter", "several adapters on one server",
+                 "Trade-off and outcome"):
+        assert part.lower() in text.lower(), part
+    assert {b.kind for b in boxes} == {"job", "built", "nb"}
     order = [b.id for b in boxes if b.kind == "built"]
-    assert order.index("train") < order.index("evaluate") < order.index("promote") < order.index("serve")
+    assert order.index("train") < order.index("gate") < order.index("serve")
+    nb = " ".join(" ".join([b.title, *b.lines]) for b in boxes if b.kind == "nb").lower()
+    for part in ("registry with sign-off", "canary on live traffic", "tuned", "kernels", "autoscaling"):
+        assert part in nb, part
+
+
+def test_the_system_design_outcomes_are_the_published_results():
+    """Every outcome phrase is traced to its results field; the multi-LoRA wording is the corrected one."""
+    pr, sc, me, ga, se = (results(f) for f in ("n21/promotion.json", "n31/scaling.json", "n41/methods.json",
+                                              "n51/gate.json", "n51/serving.json"))
+    q = me["qlora_vs_lora"]
+    multi = [se["overhead"]["multi"][lv]["p50"]["e2e"] * 100 for lv in ("1", "4", "16")]
+    single = [se["overhead"]["single"][lv]["p50"]["e2e"] * 100 for lv in ("1", "4", "16")]
+    promoted = sorted((d["gain"] for d in ga["decisions"].values() if d["promote"]), reverse=True)
+    out = boxes_text("system-design.svg")
+    train, gate, serve = out["train-out"], out["gate-out"], out["serve-out"]
+    assert f"+{pr['gain']:.2f} points" in train
+    assert "a second GPU helped, but short of ideal" in train.lower() and f"{sc['efficiency']:.3f} of ideal" in train
+    assert q["memory_saving_mb"] > 0 and q["speed_ratio"] < 1 and q["exec_acc_diff"] < 0
+    assert "QLoRA saved little memory and was slower" in train
+    assert f"{q['memory_saving_mb']:.0f} MiB" in train and f"{q['speed_ratio']:.3f} of LoRA's speed" in train
+    assert f"{abs(q['exec_acc_diff']):.2f} points lower" in train
+    bad = ga["decisions"]["bad"]
+    assert not bad["promote"] and ga["blocked_bad"] and "the gate caught the corrupted adapter" in gate.lower()
+    assert f"+{bad['gain']:.2f} points, blocked" in gate
+    assert ", ".join(f"+{g:.2f}" for g in promoted[:-1]) + f" and +{promoted[-1]:.2f}" in gate
+    assert ga["default"] == "run-a" and "LoRA on one GPU, became the default" in gate
+    assert se["verdict"] == "FAIL"
+    assert "far more latency than the bar" in serve
+    assert f"+{min(multi):.1f}% to +{max(multi):.1f}%" in serve
+    assert f"at most {se['criteria']['threshold'] * 100:.0f}%" in serve
+    assert f"one adapter alone added {min(single):.1f}% to {max(single):.1f}%" in serve
+    assert "partly LoRA itself" in serve and MIXING in serve
+    claim = re.compile(r"mostly lora|most of it from lora|most of the (?:cost|overhead) is lora", re.IGNORECASE)
+    assert not claim.search(serve)
+
+
+def test_the_system_design_quotes_only_committed_numbers_and_no_versions_or_libraries():
+    import test_n61_docs as docs
+
+    text = " ".join(svg_texts("system-design.svg"))
+    assert len(docs.numbers_in(text)) >= 15
+    assert docs.unsourced(docs.numbers_in(text)) == []
+    assert not re.search(r"\bv?\d+\.\d+\.\d+\b|==|\bv\d", text)  # no library versions
+    libs = re.compile(r"vllm|pytorch|torch|peft|bitsandbytes|sqlite|nccl|ibench|safetensors|transformers|openai|"
+                      r"hugging ?face|github|qwen|cuda|http|venv|zip", re.IGNORECASE)
+    assert libs.findall(text) == []
+    assert not re.search(r"\b[\w-]+\.[a-z]{2,5}\b", text.replace("e.g.", ""))  # no file or module names
 
 
 def test_the_system_design_legend_is_solid_for_built_and_dashed_for_not_built():
@@ -399,20 +457,20 @@ def test_the_system_design_claims_no_production_scale():
         assert word not in joined, word
 
 
-def test_the_page_and_readme_show_the_system_design_first():
+def test_the_page_and_readme_show_the_decision_view_first_then_the_build_view():
     p = portfolio()
     assert p["links"]["architecture"] == f"{REPO}/blob/main/docs/assets/system-design.svg"
     first = p["images"][0]
     assert first["kind"] == "system" and first["src"] == "docs/assets/system-design.svg"  # labelled "System design" on the page
+    assert first["caption"].startswith("The decision view")
     assert "not built" in first["caption"] and "dashed" in first["caption"]
     (exp,) = [im for im in p["images"] if im["src"] == "docs/assets/architecture.svg"]
     assert exp["kind"] == "architecture"
-    assert exp["alt"].startswith("How the experiment is built") and exp["caption"].startswith(
-        "How the experiment is built")
+    assert exp["alt"].startswith("How it is built") and exp["caption"].startswith("The build view, for engineers")
     readme = (ROOT / "README.md").read_text()
     sec = readme[readme.index("## Architecture"):readme.index("## Walkthrough")]
     assert sec.index("docs/assets/system-design.svg") < sec.index("docs/assets/architecture.svg")
-    assert "How the experiment is built" in sec
+    assert "decision view" in sec and "build view" in sec and "How it is built" in sec
 
 
 # ---- rule 8: a caveat word once at the top, then lowercase ---------------------------------------------------------------

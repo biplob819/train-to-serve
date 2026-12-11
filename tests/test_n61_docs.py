@@ -51,15 +51,72 @@ def svg_text(name: str) -> str:
     return " ".join(t.text or "" for t in root.iter(f"{SVG_NS}text"))
 
 
-def test_the_diagrams_name_every_part_of_the_pipeline():
-    arch = svg_text("architecture.svg")
-    for part in ("Prepare the data", "Train", "Run registry", "Evaluate", "Promotion gate", "Serving benchmark",
-                 "Landing check", "Kaggle notebook", "Dashboard", "deliberately corrupted adapter", "base-again"):
+def test_each_diagram_builds_byte_identically_twice():
+    for name, build in diagrams.BUILDERS.items():
+        assert build()[0] == build()[0], name
+
+
+def pinned_versions() -> dict[str, str]:
+    """The versions the repo pins: vLLM and bitsandbytes in the Kaggle notebooks, ibench's tag in pyproject.toml."""
+    nb = (ROOT / "notebooks" / "kaggle" / "n51_promote_serve.ipynb").read_text()
+    q = (ROOT / "notebooks" / "kaggle" / "n41_lora_vs_qlora.ipynb").read_text()
+    py = (ROOT / "pyproject.toml").read_text()
+    return {"vllm": re.search(r'VLLM_PYPI = \\"([\d.]+)\\"', nb).group(1),
+            "bitsandbytes": re.search(r'bitsandbytes==([\d.]+)', q).group(1),
+            "ibench": re.search(r"inference-bench@v([\d.]+)", py).group(1)}
+
+
+def test_the_architecture_is_the_build_view_with_boundaries_interfaces_and_data():
+    root = ET.fromstring((ROOT / "docs" / "assets" / "architecture.svg").read_text())
+    assert re.match(r"How .*is built", root.find(f"{SVG_NS}title").text)
+    arch = " ".join(svg_text("architecture.svg").split())
+    for part in ("Kaggle notebook", "2x T4", "Laptop",  # boundaries
+                 "PyTorch", "PEFT", "bitsandbytes", "DDP over NCCL", "vLLM", "--enable-lora", "--max-loras",
+                 "ibench load generator", "SQLite execution scoring",  # Kaggle components
+                 "Landing check", "Committed results", "Dashboard", "Run registry",  # laptop components
+                 "pinned git tag", "Results zip", "outside git", "OpenAI-compatible HTTP API",  # interfaces
+                 "Synthetic text-to-SQL data", "held-out rows", "Adapter artifacts", "raw"):  # data
         assert part in arch, part
+    v = pinned_versions()
+    for want in (f"vLLM {v['vllm']}", f"bitsandbytes {v['bitsandbytes']}", f"v{v['ibench']}"):
+        assert want in arch, want
+    _, boxes = diagrams.BUILDERS["architecture.svg"]()
+    assert {b.kind for b in boxes} == {"gpu", "cpu", "data", "out"}
+
+
+def test_the_data_flow_names_every_step_of_a_row():
     flow = svg_text("dataflow.svg")
     for part in ("held-out", "execution accuracy", "valid SQL", "promoted", "blocked", "default adapter",
                  "end-to-end latency", "overhead against base"):
         assert part in flow, part
+
+
+STOP = {"the", "and", "for", "with", "from", "into", "its", "it", "is", "are", "was", "were", "one", "two", "of", "to",
+        "in", "on", "a", "an", "or", "by", "at", "as", "be", "not", "this", "that", "than", "then", "each", "every",
+        "here", "what", "how", "all", "any", "per", "off"}
+
+
+def content_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z][a-z0-9-]*", text.lower()) if len(w) >= 3 and w not in STOP}
+
+
+def jaccard(a: str, b: str) -> float:
+    x, y = content_words(a), content_words(b)
+    return len(x & y) / len(x | y)
+
+
+# The owner found the two diagrams similar on 2026-12-11, when their visible content words had a Jaccard overlap of
+# 0.259. The architecture and data-flow diagrams, which nobody called similar, overlap at 0.148. The bound sits just
+# under that: the two views must share no more words than two diagrams already read as different. Some overlap is
+# unavoidable (LoRA, QLoRA, DDP, adapter, held-out, Kaggle and laptop name the same project in both).
+MAX_OVERLAP = 0.15
+
+
+def test_the_system_design_and_architecture_share_little_visible_text():
+    assert jaccard("LoRA adapter on one GPU", "LoRA adapter on one GPU") == 1.0
+    assert jaccard("promotion gate blocks", "vLLM server streams") == 0.0
+    score = jaccard(svg_text("system-design.svg"), svg_text("architecture.svg"))
+    assert score < MAX_OVERLAP, score
 
 
 def test_make_diagrams_target_rebuilds_them():
@@ -300,11 +357,12 @@ def portfolio() -> dict:
 STORY = ["overview", "impact", "pain", "bet", "priorities", "evals", "improvements", "monitoring", "learnings", "next"]
 
 
-def test_portfolio_has_the_site_shape_and_kind_open_source():
+def test_portfolio_has_the_site_shape_and_kind_case_study():
+    """The owner, 2026-12-11: an AI builds card like the others, so kind is case-study, not open-source."""
     p = portfolio()
     for k in ("slug", "title", "tagline", "kind", "status", "year", "links", "story", "headline", "metrics"):
         assert p.get(k), k
-    assert p["slug"] == "train-to-serve" and p["kind"] == "open-source" and p["status"] == "shipped"
+    assert p["slug"] == "train-to-serve" and p["kind"] == "case-study" and p["status"] == "shipped"
     assert len(p["tagline"]) < 200 and p["links"]["repo"] == REPO
     assert p["links"]["site"] == "https://biplob819.github.io/train-to-serve/"
     for k, v in p["links"].items():
