@@ -90,3 +90,11 @@ def test_the_deployed_folder_is_the_committed_site_alone():
 def test_the_ci_workflow_is_unchanged_by_pages():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     assert "pages" not in ci and "deploy" not in ci
+
+
+def test_the_workflow_comment_says_what_happens_while_pages_is_off():
+    """Verifier minor 4 (2026-12-11): configure-pages is the step that fails while Pages is off."""
+    head = "".join(ln for ln in WORKFLOW.read_text().splitlines(keepends=True) if ln.startswith("#"))
+    flat = " ".join(head.split())
+    assert "configure-pages step fails" in flat and "2026-12-11" in flat
+    assert "deploy step fails" not in flat

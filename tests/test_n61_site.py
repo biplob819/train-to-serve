@@ -418,3 +418,12 @@ def test_the_page_shows_no_decision_or_lesson_ids_or_internal_tags():
     texts = r.visible + ["".join(t) for _, t in r.traced]
     bad = re.compile(r"\b[DL]-\d+\b|\bt2s-n\d|\bmake [a-z]|\bt2s\.[a-z]|\bibench\.[a-z]|\bkernel biplob819/")
     assert [t for t in texts if bad.search(t)] == []
+
+
+def test_the_serving_verdict_is_shown_once():
+    """Verifier minor 5 (2026-12-11): the serving intro showed the verdict twice ("fail FAIL")."""
+    text = PAGE.read_text()
+    serving = text[text.index('<section id="serving">'):text.index("<h2>", text.index('<section id="serving">') + 30)]
+    intro = re.sub(r"<[^>]+>", "", serving[serving.index("<p>"):serving.index("</p>")])
+    tail = intro[intro.index("Verdict:"):]
+    assert len(re.findall(r"\bfail\b", tail, re.IGNORECASE)) == 1, tail

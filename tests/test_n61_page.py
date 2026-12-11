@@ -108,7 +108,7 @@ def test_the_scans_catch_what_they_are_for():
 METRIC_QUALIFIERS = {
     "+138.4% to +331.3%": "against at most 20% pre-registered (fail)",
     "0.849": "against at least 0.70 pre-registered (pass)",
-    "-0.70 points": "against a lower bound of -2 pre-registered (pass)",
+    "-0.70 points": "at most 2 points below LoRA pre-registered (pass)",
     "+0.67 points": "blocked by the promotion gate (pass)",
     "$0": "across five free Kaggle GPU runs",
 }
@@ -189,27 +189,146 @@ def test_failures_are_never_softened():
 # ---- rule 4: what the results show ------------------------------------------------------------------------------------
 
 SHOW_START = "What the results show someone deciding how to train and serve adapters"
+MIXING = "mixing three adapters in a batch roughly doubled the decode step again at concurrency 4 and 16"
 
 
-def test_what_the_results_show_is_on_the_page_in_the_case_study_and_the_readme_and_quotes_the_results():
+def results(name: str) -> dict:
+    return j(ROOT / "results" / name)
+
+
+def show_line() -> str:
     (line,) = [x for x in portfolio()["story"]["impact"] if x.startswith(SHOW_START)]
-    sc, me, ga, se = (j(ROOT / "results" / f) for f in ("n31/scaling.json", "n41/methods.json", "n51/gate.json",
-                                                       "n51/serving.json"))
-    pr = j(PROMOTION)
+    return line
+
+
+def expected_show_numbers() -> list[str]:
+    """Every number of the results line, in order, from the field it names (verifier minor 1, 2026-12-11)."""
+    pr, rp, sc, me, ga, se = (results(f) for f in ("n21/promotion.json", "n21/repeatability.json", "n31/scaling.json",
+                                                  "n41/methods.json", "n51/gate.json", "n51/serving.json"))
     q = me["qlora_vs_lora"]
-    want = [f"+{pr['gain']:.2f} points", f"{sc['efficiency']:.3f}", f"{abs(q['exec_acc_diff']):.2f} points",
-            f"{q['memory_saving_mb']:.0f} MiB", f"{q['speed_ratio']:.3f}",
-            f"+{ga['decisions']['bad']['gain']:.2f} points",
+    assert q["exec_acc_diff"] < 0  # the line says "below LoRA", so it shows the size of a negative difference
+    single = [se["overhead"]["single"][lv]["p50"]["e2e"] * 100 for lv in ("1", "4", "16")]
+    return [f"+{pr['gain']:.2f}", f"{rp['abs_diff']:.2f}", f"{sc['efficiency']:.3f}",
+            f"{sc['runs']['run-2gpu']['time_to_target']['wall_s']:,.0f}",
+            f"{sc['runs']['run-1gpu']['time_to_target']['wall_s']:,.0f}",
+            f"{abs(q['exec_acc_diff']):.2f}", f"{q['memory_saving_mb']:.0f}", f"{q['speed_ratio']:.3f}",
+            f"+{ga['decisions']['bad']['gain']:.2f}",
             f"{se['overhead']['multi']['1']['p50']['e2e'] * 100:.1f}%",
-            f"{se['overhead']['multi']['4']['p50']['e2e'] * 100:.1f}%"]
-    for w in want:
-        assert w in line, w
-    assert "on this text-to-SQL task" in line and "20%" in line
+            f"{se['overhead']['multi']['4']['p50']['e2e'] * 100:.1f}%",
+            f"{se['criteria']['threshold'] * 100:.0f}%", f"{min(single):.1f}%", f"{max(single):.1f}%"]
+
+
+def show_numbers(line: str) -> list[str]:
+    import test_n61_docs as docs  # the docs' number reader
+
+    return docs.numbers_in(line)
+
+
+def test_every_number_in_the_results_line_is_its_named_field():
+    line = show_line()
+    assert show_numbers(line) == expected_show_numbers()
+    assert "on this text-to-SQL task" in line and "peak allocated memory" in line and MIXING in line
     over = re.compile(r"\b(?:always|guarantee|production|at scale|any model|best practice|proves?)\b", re.IGNORECASE)
     assert not over.search(line)
-    for doc in ("docs/case-study.md", "README.md"):
-        flat = " ".join((ROOT / doc).read_text().split())
-        assert line in flat, doc
+
+
+def test_the_trace_catches_the_verifiers_coincidences_and_a_sign_flip():
+    line = show_line()
+    for old, new in (("landed 0.08", "landed 0.09"), ("scored 0.70 points", "scored +0.70 points"),
+                     ("0.849 of ideal", "0.84 of ideal"), ("1,324 s", "2.75 s"), ("added 138.4%", "added 38.4%")):
+        assert old in line, old
+        assert show_numbers(line.replace(old, new)) != expected_show_numbers(), new
+
+
+def test_the_results_line_is_on_the_page_once_and_in_the_readme_and_the_case_study_refers_back():
+    line = show_line()
+    readme = " ".join((ROOT / "README.md").read_text().split())
+    assert line in readme
+    rendered = [s for _, s in rendered_strings(portfolio())]
+    assert sum(s == line for s in rendered) == 1
+    cs = " ".join(case_study().split())
+    assert SHOW_START not in cs and "most of it" not in cs.lower()
+    assert "summary at the top" in cs
+
+
+def test_the_serving_overhead_is_not_called_mostly_lora_itself():
+    """Blocker of 2026-12-11: at concurrency 4 and 16 one adapter is less than half of the three-adapter overhead."""
+    ov = results("n51/serving.json")["overhead"]
+    share = {lv: ov["single"][lv]["p50"]["e2e"] / ov["multi"][lv]["p50"]["e2e"] for lv in ("1", "4", "16")}
+    assert share["1"] > 0.9 and share["4"] < 0.5 and share["16"] < 0.5
+    claim = re.compile(r"most of it from LoRA|not the number of adapters|most of the (?:cost|overhead) is LoRA",
+                       re.IGNORECASE)
+    texts = [s for _, s in rendered_strings(portfolio())] + [
+        (ROOT / f).read_text() for f in ("README.md", "docs/case-study.md", "docs/how-i-built-it.md",
+                                         "site/index.html", "specs/N5.1-promotion-multilora/RUN-STATE.md")]
+    assert [m.group(0) for t in texts for m in claim.finditer(" ".join(t.split()))] == []
+    for doc in ("README.md", "docs/case-study.md"):
+        assert "decode step again at concurrency 4 and 16" in " ".join((ROOT / doc).read_text().split()), doc
+
+
+def test_the_headline_and_metrics_numbers_are_their_named_fields():
+    pr, sc, me, ga, se = (results(f) for f in ("n21/promotion.json", "n31/scaling.json", "n41/methods.json",
+                                              "n51/gate.json", "n51/serving.json"))
+    p = portfolio()
+    h = p["headline"]
+    d = pr["detail"]
+    assert show_numbers(h["value"]) == [f"+{pr['gain']:.2f}"]
+    assert show_numbers(h["label"]) == [f"{d['base_exec_acc']:.2f}", f"{d['adapter_exec_acc']:.2f}",
+                                        f"{pr['rule']['min_gain']:.0f}"]
+    assert show_numbers(h["note"]) == [f"{pr['rule']['ci_level'] * 100:.0f}%", f"{pr['ci_low']:.2f}",
+                                       f"{pr['ci_high']:.2f}", f"{d['n']:,}"]
+    q = me["qlora_vs_lora"]
+    ov = se["overhead"]["multi"]
+    lv = [str(x) for x in se["levels"]]
+    want = [
+        ([f"+{ov['1']['p50']['e2e'] * 100:.1f}%", f"+{ov['4']['p50']['e2e'] * 100:.1f}%"],
+         lv + [f"{se['criteria']['threshold'] * 100:.0f}%"]),
+        ([f"{sc['efficiency']:.3f}"], [f"{sc['threshold']:.2f}"]),
+        ([f"{q['exec_acc_diff']:.2f}"], [f"{q['exec_acc_diff_ci'][0]:.2f}", f"{q['exec_acc_diff_ci'][1]:.2f}",
+                                         f"{me['criteria']['quality']['ci_margin']:.0f}"]),
+        ([f"+{ga['decisions']['bad']['gain']:.2f}"], []),
+        (["$0"], []),
+    ]
+    for m, (value, label) in zip(p["metrics"], want, strict=True):
+        assert show_numbers(m["value"]) == value, m
+        assert [n for n in show_numbers(m["label"]) if n not in ("1", "4", "16")] == [
+            n for n in label if n not in ("1", "4", "16")], m
+
+
+SCOPED = re.compile(r"https://github\.com/biplob819/train-to-serve/blob/main/(results/[\w./-]+\.json)$")
+
+
+def scoped_items():
+    """Each story item that links one committed results file, with the file."""
+    st = portfolio()["story"]
+    for group in (st["evals"], st["improvements"], st["pain"]["evidence"]):
+        for item in group:
+            m = SCOPED.match(item.get("url", ""))
+            if m:
+                yield item, m.group(1)
+
+
+def test_each_linked_item_quotes_only_numbers_from_the_file_it_links():
+    import test_n61_docs as docs
+
+    items = list(scoped_items())
+    assert len(items) >= 10
+    bad = {}
+    for item, src in items:
+        c = docs.Corpus(list(docs._leaves(j(ROOT / src))))
+        text = " ".join(v for k, v in item.items() if k != "url" and isinstance(v, str))
+        miss = docs.unsourced(docs.numbers_in(text), c)
+        if miss:
+            bad[item.get("name") or item.get("metric") or item.get("text")[:40]] = (src, miss)
+    assert bad == {}
+
+
+def test_the_scoped_check_catches_a_number_from_another_file():
+    import test_n61_docs as docs
+
+    gate = docs.Corpus(list(docs._leaves(j(ROOT / "results" / "n51" / "gate.json"))))
+    assert docs.unsourced(["+0.67", "0.17", "1.17"], gate) == []
+    assert docs.unsourced(["0.849", "+138.4%", "-0.67"], gate) == ["0.849", "+138.4%", "-0.67"]
 
 
 # ---- rule 5: plain operational lessons ----------------------------------------------------------------------------------
@@ -243,7 +362,7 @@ def test_how_i_built_it_exists_is_linked_and_reads_plainly():
 
 # ---- rule 7: the system design diagram ---------------------------------------------------------------------------------
 
-LEGEND = {"built": "built and tested here (Kaggle T4)", "nb": "not built here"}
+LEGEND = {"built": "built and tested here (Kaggle T4 or laptop)", "nb": "not built here"}
 
 
 def test_the_system_design_shows_the_train_evaluate_promote_serve_path_and_what_is_not_built():
@@ -318,7 +437,6 @@ def test_no_shouting_capitals_on_the_page_the_case_study_or_the_diagrams():
 def test_the_caveat_is_said_once_at_the_top():
     p = portfolio()
     top = p["tagline"] + " " + p["story"]["overview"]
-    assert "synthetic" in top and ("single" in top or "one or two" in top)
-    cs = case_study()
-    intro = cs[:cs.index("\n## ")]
-    assert "synthetic" in intro and "small-scale" in intro.lower()
+    assert "synthetic" in top and "one or two" in top and "Small-scale by design" in p["story"]["overview"]
+    rendered = " ".join(s for _, s in rendered_strings(p)) + " " + case_study()
+    assert rendered.lower().count("small-scale") == 1  # the overview only; the case study does not repeat it

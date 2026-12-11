@@ -99,20 +99,41 @@ def corpus_values() -> list[float]:
 
 
 class Corpus:
+    """Committed values formatted at each number of decimals, kept by sign (verifier minor 1, 2026-12-11).
+
+    A shown "+x" needs a positive committed value, a shown "-x" a negative one; an unsigned "x" may match either,
+    because prose carries the sign in words ("0.70 points below LoRA"). Zero matches any sign.
+    """
+
     def __init__(self, values: list[float]):
-        self.plain = {d: {format(abs(v), f".{d}f") for v in values} for d in range(7)}
-        self.pct = {d: {format(abs(v) * 100, f".{d}f") for v in values} for d in range(5)}
+        def sets(scale: float, top: int) -> dict:
+            out = {d: {"+": set(), "-": set()} for d in range(top)}
+            for v in values:
+                for d in range(top):
+                    s = format(abs(v) * scale, f".{d}f")
+                    if set(s) <= set("0."):
+                        out[d]["+"].add(s)
+                        out[d]["-"].add(s)
+                    else:
+                        out[d]["-" if v < 0 else "+"].add(s)
+            return out
+
+        self.plain = sets(1.0, 7)
+        self.pct = sets(100.0, 5)
 
     def has(self, shown: str) -> bool:
-        s = shown.strip().lstrip("+-−$").replace(",", "")
+        s = shown.strip().lstrip("$")
+        sign = "+" if s.startswith("+") else "-" if s.startswith(("-", "\u2212")) else ""
+        s = s.lstrip("+-\u2212").replace(",", "")
         pct = s.endswith("%")
         s = s.rstrip("%")
         d = len(s.split(".")[1]) if "." in s else 0
         if d > 6:
             return False
-        if s in self.plain[d]:
+        signs = [sign] if sign else ["+", "-"]
+        if any(s in self.plain[d][g] for g in signs):
             return True
-        return pct and d in self.pct and s in self.pct[d]
+        return pct and d in self.pct and any(s in self.pct[d][g] for g in signs)
 
 
 _CORPUS: Corpus | None = None
@@ -182,6 +203,12 @@ def test_the_number_check_matches_whole_numbers_to_the_shown_decimals():
     assert unsourced(["48.1", "0.848", "0.8494", "1,325", "+138.5%", "357", "-0.69"], c) == [
         "48.1", "0.848", "0.8494", "1,325", "+138.5%", "357", "-0.69"]
     assert unsourced(["0.8493"], c) == []  # 0.849269... to four decimals
+
+
+def test_the_number_check_is_sign_aware():
+    c = Corpus([-0.698519139, 0.849269638723963, 0.0, 1.3843477061106277])
+    assert unsourced(["-0.70", "0.70", "+0.849", "0.849", "+138.4%", "0.00", "-0.00"], c) == []
+    assert unsourced(["+0.70", "-0.849", "-138.4%"], c) == ["+0.70", "-0.849", "-138.4%"]
 
 
 def test_the_number_check_catches_an_invented_number_in_the_real_corpus():
