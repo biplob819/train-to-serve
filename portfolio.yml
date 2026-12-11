@@ -7,7 +7,7 @@
 slug: train-to-serve
 title: Train to Serve
 tagline: "LoRA and QLoRA tuning of a small open model on one or two free Kaggle T4 GPUs, a pre-registered promotion gate, and multi-LoRA serving on vLLM, on a synthetic text-to-SQL dataset."
-kind: open-source
+kind: case-study
 status: shipped
 role: Product and build
 year: 2026

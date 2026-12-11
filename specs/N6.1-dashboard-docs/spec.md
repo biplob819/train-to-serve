@@ -32,7 +32,7 @@ Delivers:
 - docs/case-study.md (the portfolio page body, the site's four fixed headings), docs/how-i-built-it.md (from the
   repo's records), docs/walkthrough.md and docs/assets/walkthrough.gif (real output from the CPU pipeline and the
   dashboard, made locally with no GPU, or a documented placeholder), screenshots of the dashboard.
-- portfolio.yml (kind open-source), filled only from committed results, the compute log, decisions and lessons.
+- portfolio.yml (kind open-source; case-study from 2026-12-11, D-26), filled only from committed results, the compute log, decisions and lessons.
 
 The owner's rules for the portfolio page (2026-12-11), each with a test:
 1. No decision or lesson ids, make targets, module names or repo paths in any rendered text (portfolio.yml story,

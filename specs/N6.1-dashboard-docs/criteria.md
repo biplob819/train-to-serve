@@ -10,7 +10,7 @@
   module names or repo paths in their visible text. `.github/workflows/pages.yml` deploys `site/` and nothing else.
   The README, docs/case-study.md, docs/how-i-built-it.md and portfolio.yml quote only numbers found in committed
   results or the compute log (whole-number match, a test catches an invented number). portfolio.yml (kind
-  open-source) has the site's story parts with every label quoted and each metric keeping its qualifier, meets the
+  case-study since 2026-12-11, D-26; open-source before) has the site's story parts with every label quoted and each metric keeping its qualifier, meets the
   owner's eight page rules of 2026-12-11, and passes the portfolio CLI's `validate` against a scratch copy of the
   site. The walkthrough GIF is real output made locally with no GPU, or a documented placeholder. Proofs:
   - logical: every number on the committed page is traced to a committed result and the page is a fresh build.

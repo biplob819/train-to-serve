@@ -360,3 +360,15 @@ The owner writes these entries in the owner's own words, once the evidence exist
 **Decision:** the orchestrator sets the repo's Pages source to GitHub Actions before the N6.1 push. The workflow then publishes `site/` at https://biplob819.github.io/train-to-serve/.
 **Reopen if:** the owner turns Pages off.
 
+
+## D-26: two diagrams for two audiences, and the AI builds category (owner, 2026-12-11)
+
+**Date:** 2026-12-11 · **Decided by:** the owner, reviewing the live portfolio page.
+**Owner's words:** "The system design and architecture diagram looks similar. Arch diagram audience is Tech. System design is for PM and AU architect. Also make them part of the AI builds category - cards within them just like other AI builds." ("AU architect" is read as "AI architect".)
+**Decision:**
+- The system design is the decision view for a PM or AI architect: the job to be done, how to train, how to know it is better and how to serve, the trade-off and outcome of each in words from the published results, and what a larger deployment would add. No library names, versions or files.
+- The architecture is the build view for engineers, "How Train to Serve is built": components by boundary, interfaces, data and the versions the repo pins.
+- Their visible content words overlap at a Jaccard index under 0.15 (0.259 when the owner found them similar; 0.148 between the architecture and data flow diagrams, which read as different). The data flow diagram is unchanged.
+- portfolio.yml `kind` is `case-study`, which the Portfolio Site shows as an "AI build" card with the other AI builds; it was `open-source`. The site's schema needs nothing more for that kind.
+- The diagram's not-built lane is headed "What a larger deployment would add", not "production", because the page rule against implying production scale (tests/test_n61_page.py) still holds.
+**Reopen if:** the owner asks for another split or category.
