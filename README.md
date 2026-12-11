@@ -97,13 +97,13 @@ before training on a library version (0.17 h) and was logged, not used; the four
 
 ## Architecture
 
-![System design: train, evaluate, promote, serve; solid built and tested here, dashed not built](docs/assets/system-design.svg)
+![System design, the decision view: how to train, how to know an adapter is better, how to serve it, with each trade-off and outcome](docs/assets/system-design.svg)
 
-The system design above: solid boxes are built and tested here on Kaggle T4 GPUs, dashed boxes are not built.
+The system design above is the decision view, for a PM or AI architect: each decision from training to serving, the options weighed and what the runs showed. Solid boxes are built and tested here on Kaggle T4 GPUs or a laptop; dashed boxes are not built.
 
-How the experiment is built:
+How it is built, the build view for engineers: the components on the Kaggle notebook, GitHub and the laptop, the interfaces between them, the data and the pinned versions.
 
-![How the experiment is built: Kaggle notebook steps, the results zip, the landing check and the dashboard](docs/assets/architecture.svg)
+![How it is built: the Kaggle notebook on two T4s, GitHub and the laptop, with interfaces and data](docs/assets/architecture.svg)
 
 How one held-out row flows from prompt to verdict:
 

@@ -1,4 +1,5 @@
-"""System design, experiment and data-flow diagrams (N6.1), written as SVG from the boxes and arrows below.
+"""System design (the decision view, for a PM or AI architect), architecture (the build view, for engineers) and
+data-flow diagrams (N6.1, split by audience in D-26), written as SVG from the boxes and arrows below.
 
     python -m t2s.diagrams build      # docs/assets/system-design.svg, architecture.svg, dataflow.svg
     python -m t2s.diagrams check      # exit 1 if a committed SVG differs from a fresh build
@@ -226,6 +227,7 @@ def system_design() -> tuple[str, list[Box]]:
 # tag-pinned clone, the results zip, adapter files outside git, the OpenAI-compatible HTTP API) and the data, with
 # the versions the repo pins (tests/test_n61_docs.py reads them from the notebooks and pyproject.toml).
 
+# the data flow's legend (unchanged since N6.1, so its SVG is byte for byte the same)
 EXP_LEGEND = [("gpu", "runs on Kaggle GPUs"), ("cpu", "runs on a laptop CPU"), ("data", "committed data"),
               ("out", "what readers see")]
 ARCH_LEGEND = [("gpu", "runs in the Kaggle notebook (2x T4)"), ("cpu", "runs on the laptop"),
