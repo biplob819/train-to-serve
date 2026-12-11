@@ -39,3 +39,37 @@ def test_measured_gate_and_multilora_run_is_committed_with_overhead_per_concurre
     for c in expect.serve_cfg["serve"]["levels"]:
         assert rep["overhead"]["multi"][str(c)]["p50"][expect.criteria["metric"]] is not None
     assert rep["verdict"] in ("PASS", "FAIL", "invalid"), "published pass or fail"
+
+
+def test_the_overhead_analysis_in_run_state_reproduces_from_the_raw_runs():
+    """L-12/L-14: the decomposition RUN-STATE states (per-step decode time, the gap after the last text chunk, the
+    eval pass times, the noise adapter's distance from base) recomputed from the committed files."""
+    import statistics as st
+
+    if not (RESULTS / "LANDING.json").is_file():
+        pytest.skip("results/n51 is not landed yet")
+    rows = [json.loads(x) for x in (RESULTS / "serve_runs.jsonl").read_text().splitlines() if x.strip()]
+    dec, gap = {}, {}
+    for r in rows:
+        for x in (RESULTS / "raw" / r["run_id"] / "requests.jsonl").read_text().splitlines():
+            q = json.loads(x)
+            assert q["ok"] and q["output_tokens"] == 64
+            key = (r["setup"], r["concurrency"])
+            dec.setdefault(key, []).append((q["e2e_ms"] - q["ttft_ms"]) / 63)
+            gap.setdefault(key, []).append(q["e2e_ms"] - q["ttft_ms"] - 63 * q["tpot_ms"])
+    p50 = {k: round(st.median(v), 1) for k, v in dec.items()}
+    assert (p50[("base", 1)], p50[("base", 4)], p50[("base", 16)]) == (15.6, 15.9, 19.0)
+    assert (p50[("single", 1)], p50[("single", 4)], p50[("single", 16)]) == (37.2, 37.5, 40.6)
+    assert (p50[("multi", 1)], p50[("multi", 4)], p50[("multi", 16)]) == (37.3, 71.8, 75.0)
+    for s in ("single", "multi"):
+        for c in (1, 4, 16):
+            share = sum(g > 100 for g in gap[(s, c)]) / len(gap[(s, c)])
+            assert round(share, 2) == 0.97, (s, c, share)
+    assert all(st.median(gap[("base", c)]) < 5 for c in (1, 4, 16))
+    walls = {lab: json.loads((RESULTS / "eval" / lab / "meta.json").read_text())["wall_s"]
+             for lab in ("base", "run-a", "run-2gpu", "run-qlora", "bad")}
+    assert round(walls["base"], 1) == 109.7 and all(234 < walls[x] < 245 for x in ("run-a", "run-2gpu", "run-qlora", "bad"))
+    base = [json.loads(x) for x in (RESULTS / "eval" / "base" / "predictions.jsonl").read_text().splitlines()]
+    bad = [json.loads(x) for x in (RESULTS / "eval" / "bad" / "predictions.jsonl").read_text().splitlines()]
+    assert sum(a["prediction"] != b["prediction"] for a, b in zip(base, bad, strict=True)) == 493
+    assert sum(a["correct"] != b["correct"] for a, b in zip(base, bad, strict=True)) == 82

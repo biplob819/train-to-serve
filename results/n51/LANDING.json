@@ -1,0 +1,35 @@
+{
+  "adapter_sha256": {
+    "bad": "5e382fc0fd247cf685694759853b0bcb414e1fbe4d59bdf5cc62b085d0b9e4f7",
+    "run-2gpu": "f5e2d0ef9d3d44ecd4ed2367374224f2bd576c09c5e48db56d2711e3dbe22d8e",
+    "run-a": "e5cd45d5f50083728e775e8002f6452d5fcaaa9a392c6b7d4716a42f744e528b",
+    "run-qlora": "b8a764f6fabb5438777f33731b52fc24dfd9e0e60ba9cb57b0bbe00608d9a5d0"
+  },
+  "blocked_bad": true,
+  "default": "run-a",
+  "driver": "580.178.04",
+  "failed_step": null,
+  "gate_verdict": "PASS",
+  "gpus": [
+    "Tesla T4, 580.178.04, 15360 MiB",
+    "Tesla T4, 580.178.04, 15360 MiB"
+  ],
+  "landed_at": "2026-12-11T02:31:05Z",
+  "metric": "e2e",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "multi_overhead_p50": {
+    "1": 1.3843477061106277,
+    "16": 2.595355292786771,
+    "4": 3.3128980539958652
+  },
+  "prereg_commit": "d74b89404ab5b8f5f38e8613f7e40f91125bc10a",
+  "prereg_sha256": "915d990341a175a14c85e5eef82d84c3e1b83662efc8a5003d36172df021fb5b",
+  "serving_verdict": "FAIL",
+  "status": "full",
+  "tag": "t2s-n51-v1",
+  "tag_commit": "a839e7418aae3676cca8e2c08ce8648c73818a01",
+  "tool": "t2s land --node N5.1",
+  "zip_name": "n51_results.zip",
+  "zip_sha256": "89c689aeed0e55046d61d7bf9ac9f31fafba14f17acd158c77c140e74736e4aa"
+}

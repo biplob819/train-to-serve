@@ -1,0 +1,42 @@
+{
+  "n": 4,
+  "problems": [],
+  "base": [
+    "SELECT area_m2 FROM plots WHERE plot_id = 3; ",
+    "SELECT crop, AVG(area_m2) FROM plots GROUP BY crop ORDER BY AVG(area_m2) DESC; ",
+    "DELETE FROM loans WHERE days_out > 20; ",
+    "SELECT member, COUNT(*) FROM loans GROUP BY member;"
+  ],
+  "zero": [
+    "SELECT area_m2 FROM plots WHERE plot_id = 3; ",
+    "SELECT crop, AVG(area_m2) FROM plots GROUP BY crop ORDER BY AVG(area_m2) DESC; ",
+    "DELETE FROM loans WHERE days_out > 20; ",
+    "SELECT member, COUNT(*) FROM loans GROUP BY member;"
+  ],
+  "random": [
+    "SELECT area_m2 FROM plots WHERE plot_id = 3; \n",
+    "SELECT crop, AVG(area_m2) FROM plots GROUP BY crop ORDER BY AVG(area_m2) DESC;",
+    "DELETE FROM loans WHERE days_out > 20;",
+    "SELECT member, COUNT(*) FROM loans GROUP BY member;"
+  ],
+  "random_seed": 0,
+  "random_b_std": 0.02,
+  "wall_s": 203.19306713500004,
+  "engine_version": "0.34.0",
+  "engine_args": {
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "tokenizer_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "dtype": "float16",
+    "seed": 0,
+    "max_model_len": 1024,
+    "gpu_memory_utilization": 0.85,
+    "tensor_parallel_size": 1,
+    "enable_prefix_caching": false,
+    "generation_config": "vllm",
+    "enforce_eager": false,
+    "enable_lora": true,
+    "max_lora_rank": 16,
+    "max_loras": 1
+  }
+}

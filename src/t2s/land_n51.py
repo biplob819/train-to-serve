@@ -214,8 +214,8 @@ def _adapters_problems(d, expect: Expect) -> list[str]:
     if d.get("ok") is not True or d.get("problems") != []:
         p.append(f"adapters.json ok is {d.get('ok')!r} with problems {d.get('problems')!r}")
     got = d.get("adapters") if isinstance(d.get("adapters"), dict) else {}
-    if list(got) != list(expect.expected):
-        p.append(f"adapters.json holds {list(got)}, the config's candidates are {list(expect.expected)}")
+    if sorted(got) != sorted(expect.expected):  # adapters-fetch writes its report with sorted keys
+        p.append(f"adapters.json holds {sorted(got)}, the config's candidates are {sorted(expect.expected)}")
     for lab, want in expect.expected.items():
         a = got.get(lab) if isinstance(got.get(lab), dict) else {}
         for key in ("sha256", "expected_sha256"):
@@ -384,7 +384,7 @@ def compute_log_row(facts: dict) -> str:
         what = f"{NODE} promotion gate and multi-LoRA serving, PARTIAL: failed at {facts['failed_step']}"
     else:
         ov = ", ".join(f"c{c} {v:+.1%}" if isinstance(v, int | float) else f"c{c} n/a"
-                       for c, v in facts["multi_overhead_p50"].items())
+                       for c, v in sorted(facts["multi_overhead_p50"].items(), key=lambda kv: int(kv[0])))
         what = (f"{NODE} promotion gate and multi-LoRA serving: gate {facts['gate_verdict']} (default "
                 f"{facts['default']}, bad adapter blocked: {facts['blocked_bad']}); multi-LoRA p50 {facts['metric']} "
                 f"overhead against base {ov} ({facts['serving_verdict']})")

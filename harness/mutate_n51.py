@@ -258,7 +258,6 @@ def _land() -> list[Break]:
         "order": '    if s.get("cuda_device_order", "PCI_BUS_ID") != "PCI_BUS_ID":',
         "gpus-t4": "        elif any(expect.gpu_name not in g for g in gpus):",
         "adapters-ok": '    if d.get("ok") is not True or d.get("problems") != []:',
-        "adapters-list": "    if list(got) != list(expect.expected):",
         "adapters-sha": "            if a.get(key) != want:",
         "bad-field": "        if d.get(key) != want:\n            p.append(f\"bad_adapter.json {key}",
         "bad-sha": "    if not (isinstance(sha, str) and n21.HEX64.fullmatch(sha)) or sha in expect.expected.values():",
@@ -271,6 +270,7 @@ def _land() -> list[Break]:
     })
     for key, old, new in (
             ("raw-schema", "    p = list(serve.raw_schema_problems(root))", "    p = []"),
+            ("adapters-list", "    if sorted(got) != sorted(expect.expected):", "    if False:"),
             ("cpu", '    if "cpu_count" in s and not (', '    if False and "cpu_count" in s and not ('),
             ("gate-check", "            return gate.check(root, root / \"eval\", **gate_kwargs(expect, root))", "            return []"),
             ("serving-check", "            out = serve.check(root, expect.serve_cfg, expect.criteria, expect.train_cfg)",

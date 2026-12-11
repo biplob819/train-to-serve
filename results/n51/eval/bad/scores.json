@@ -1,0 +1,53 @@
+{
+  "by_type": {
+    "analytics and reporting": {
+      "exec_acc": 64.08629441624366,
+      "n": 3152,
+      "valid_sql_rate": 94.19416243654823
+    },
+    "data definition": {
+      "exec_acc": 61.53846153846154,
+      "n": 26,
+      "valid_sql_rate": 100.0
+    },
+    "data manipulation": {
+      "exec_acc": 62.15469613259668,
+      "n": 362,
+      "valid_sql_rate": 97.79005524861878
+    },
+    "data retrieval": {
+      "exec_acc": 23.076923076923077,
+      "n": 39,
+      "valid_sql_rate": 100.0
+    }
+  },
+  "evalkit_version": "t2s-eval-3",
+  "exec_acc": 63.425537859737354,
+  "exec_acc_ci": [
+    61.860854987,
+    64.962279966
+  ],
+  "label": "bad",
+  "n": 3579,
+  "n_excluded": 0,
+  "n_total": 3579,
+  "pred_errors": {
+    "exec": {
+      "error": 194,
+      "limit": 0,
+      "none": 3385,
+      "timeout": 0
+    },
+    "valid": {
+      "error": 191,
+      "limit": 0,
+      "none": 3388,
+      "timeout": 0
+    }
+  },
+  "valid_sql_rate": 94.66331377479743,
+  "valid_sql_rate_ci": [
+    93.880972339,
+    95.390472199
+  ]
+}

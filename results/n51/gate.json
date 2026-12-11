@@ -1,0 +1,84 @@
+{
+  "bad": "bad",
+  "base": "base",
+  "base_exec_acc": 62.75495948588991,
+  "base_valid_sql_rate": 94.5794914780665,
+  "blocked_bad": true,
+  "candidates": [
+    "run-a",
+    "run-2gpu",
+    "run-qlora"
+  ],
+  "decisions": {
+    "bad": {
+      "adapter_sha256": "5e382fc0fd247cf685694759853b0bcb414e1fbe4d59bdf5cc62b085d0b9e4f7",
+      "ci_high": 1.173512154,
+      "ci_low": 0.167644593,
+      "exec_acc": 63.42553785973736,
+      "expected_sha256": "5e382fc0fd247cf685694759853b0bcb414e1fbe4d59bdf5cc62b085d0b9e4f7",
+      "failed": [
+        "gain"
+      ],
+      "gain": 0.670578374,
+      "n": 3579,
+      "promote": false,
+      "valid_drop": -0.083822297,
+      "valid_sql_rate": 94.66331377479743
+    },
+    "run-2gpu": {
+      "adapter_sha256": "f5e2d0ef9d3d44ecd4ed2367374224f2bd576c09c5e48db56d2711e3dbe22d8e",
+      "ci_high": 9.192511875,
+      "ci_low": 6.510198379,
+      "exec_acc": 70.60631461302039,
+      "expected_sha256": "f5e2d0ef9d3d44ecd4ed2367374224f2bd576c09c5e48db56d2711e3dbe22d8e",
+      "failed": [],
+      "gain": 7.851355127,
+      "n": 3579,
+      "promote": true,
+      "valid_drop": -0.838222967,
+      "valid_sql_rate": 95.41771444537581
+    },
+    "run-a": {
+      "adapter_sha256": "e5cd45d5f50083728e775e8002f6452d5fcaaa9a392c6b7d4716a42f744e528b",
+      "ci_high": 9.360156468,
+      "ci_low": 6.705783738,
+      "exec_acc": 70.77395920648226,
+      "expected_sha256": "e5cd45d5f50083728e775e8002f6452d5fcaaa9a392c6b7d4716a42f744e528b",
+      "failed": [],
+      "gain": 8.018999721,
+      "n": 3579,
+      "promote": true,
+      "valid_drop": -0.838222967,
+      "valid_sql_rate": 95.41771444537581
+    },
+    "run-qlora": {
+      "adapter_sha256": "b8a764f6fabb5438777f33731b52fc24dfd9e0e60ba9cb57b0bbe00608d9a5d0",
+      "ci_high": 8.549874267,
+      "ci_low": 5.923442302,
+      "exec_acc": 69.99161777032691,
+      "expected_sha256": "b8a764f6fabb5438777f33731b52fc24dfd9e0e60ba9cb57b0bbe00608d9a5d0",
+      "failed": [],
+      "gain": 7.236658284,
+      "n": 3579,
+      "promote": true,
+      "valid_drop": -0.558815312,
+      "valid_sql_rate": 95.13830678960603
+    }
+  },
+  "default": "run-a",
+  "default_rule": "highest_exec_acc",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "named": null,
+  "problems": [],
+  "promoted_any": true,
+  "refused": false,
+  "rule": {
+    "ci_level": 0.95,
+    "max_valid_drop": 2.0,
+    "min_gain": 5.0,
+    "n_boot": 10000
+  },
+  "seed": 0,
+  "verdict": "PASS"
+}

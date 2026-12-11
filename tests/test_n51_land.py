@@ -478,3 +478,13 @@ def test_the_cli_dispatches_by_node(tmp_path, built, repo, capsys):
 def test_train_config_is_read_at_the_tag(repo):
     assert land_n51.expectations(repo, TAG).train_cfg == train.load_config(ROOT / "configs" / "train" /
                                                                             "lora_1gpu.yaml")
+
+
+def test_the_compute_log_row_lists_the_levels_in_numeric_order():
+    """The real run's row read "c1 ..., c16 ..., c4 ...": serving.json's keys are strings, sorted as text."""
+    facts = {"status": "full", "failed_step": None, "tag": TAG, "gate_verdict": "PASS", "default": "run-a",
+             "blocked_bad": True, "metric": "e2e", "serving_verdict": "FAIL", "gpus": GPUS, "gpu_name": "Tesla T4",
+             "session_hours": 1.228, "finished_at": "2026-12-10T22:51:10Z",
+             "multi_overhead_p50": {"1": 1.384, "16": 2.595, "4": 3.313}}
+    row = land_n51.compute_log_row(facts)
+    assert "c1 +138.4%, c4 +331.3%, c16 +259.5%" in row, row

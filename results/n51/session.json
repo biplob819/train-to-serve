@@ -1,0 +1,54 @@
+{
+  "provider": "kaggle",
+  "tag": "t2s-n51-v1",
+  "commit": "a839e7418aae3676cca8e2c08ce8648c73818a01",
+  "engine": "vllm",
+  "vllm_spec": "vllm==0.34.0",
+  "ibench_spec": "ibench @ git+https://github.com/biplob819/inference-bench@v0.4.1",
+  "driver_cuda": 13.0,
+  "gpus": [
+    "Tesla T4, 580.178.04, 15360 MiB",
+    "Tesla T4, 580.178.04, 15360 MiB"
+  ],
+  "cuda_visible_devices": "0",
+  "cuda_device_order": "PCI_BUS_ID",
+  "kernel_python": "3.13.16",
+  "kernel_packages": {
+    "torch": "2.11.0+cu130",
+    "transformers": "5.20.2",
+    "peft": "0.21.2",
+    "safetensors": "0.8.0"
+  },
+  "sqlite": "3.45.1",
+  "vllm": "0.34.0 2.14.0+cu130 13.0",
+  "ibench": "0.4.1",
+  "cpu_count": 4,
+  "cpu_affinity": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "x86_64",
+  "steps_min": {
+    "setup": 2.26,
+    "vllm-smoke": 3.57,
+    "prep": 0.81,
+    "adapters": 0.25,
+    "corrupt": 0.17,
+    "generate": 20.11,
+    "gate": 0.76,
+    "bench-base": 6.9,
+    "bench-single": 14.95,
+    "bench-multi": 17.5,
+    "bench-base-again": 6.16,
+    "serve-report": 0.12
+  },
+  "prereg_sha256": "915d990341a175a14c85e5eef82d84c3e1b83662efc8a5003d36172df021fb5b",
+  "pid_max": 4194304,
+  "failed_step": null,
+  "error": null,
+  "error_tail": null,
+  "session_hours": 1.228,
+  "finished_at": "2026-12-10T22:51:10Z"
+}

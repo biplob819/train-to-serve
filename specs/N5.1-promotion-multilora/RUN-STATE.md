@@ -1,6 +1,61 @@
 # N5.1 run state
 
-**Now:** the owner answered OD-1 to OD-13 on 2026-12-10 at about 21:00Z (D-23, word for word); docs/prereg.md holds "Amendment 3: N5.1 promotion gate and multi-LoRA serving" filled from the answers, the draft is removed, and the notebook pins the committed prereg (sha256 915d990341a175a14c85e5eef82d84c3e1b83662efc8a5003d36172df021fb5b). Next: a fresh pre-run review (L-9) of this commit; if READY, the tag **`t2s-n51-v1`** (not created here); the orchestrator pushes the kernel with the metadata below; the run; `t2s land --node N5.1`; a fresh verifier. Nothing has run on Kaggle or a GPU; nothing is pushed or tagged. TS-05 stays `building`.
+**Now:** the measured run is landed in results/n51 by `t2s land --node N5.1`, with every landing check passing. The checks: tag `t2s-n51-v1` at a839e74, prereg sha256 915d9903…, adapters.json against the train summaries at the tag, bad_adapter.json against the config's recipe, the five eval passes on the 3,579-row held-out set, gate.json and serve_default.json recomputed, all 36 raw runs through ibench's schemas as measured vLLM runs on a T4, and serving.json recomputed. The run itself: Kaggle free tier, kernel biplob819/train-to-serve-n51-promote-serve version 1, pushed 2026-12-10T21:37:01Z, finished 22:51:10Z, 1.228 session hours on one T4, $0, failed_step null. TS-05's contract proof now runs and passes on the committed files. The row stays `building` until a fresh verifier pass.
+
+## Result (published as preregistered, Amendment 3)
+
+| What | Measured | Criterion | Verdict |
+| --- | --- | --- | --- |
+| Bad adapter (noise from run-a, sha256 5e382fc0…) | +0.67 points against base (63.43 against 62.75), 95% paired CI 0.17 to 1.17; valid-SQL up 0.08 | prereg promotion rule | **blocked** (failed: gain) |
+| run-a (N2.1, 1-GPU LoRA) | +8.02 points (70.77), CI 6.71 to 9.36; valid-SQL up 0.84 | prereg promotion rule | promoted |
+| run-2gpu (N3.1, 2-GPU DDP LoRA; first eval) | +7.85 points (70.61), CI 6.51 to 9.19; valid-SQL up 0.84 | prereg promotion rule | promoted |
+| run-qlora (N4.1, QLoRA) | +7.24 points (69.99), CI 5.92 to 8.55; valid-SQL up 0.56 | prereg promotion rule | promoted |
+| Default (OD-4 a) | run-a, the highest execution accuracy among the promoted | Amendment 3 | run-a (serve_default.json) |
+| **Gate** | bad adapter blocked, three candidates promoted | blocked and at least one promoted | **PASS** |
+| Multi-LoRA, concurrency 1 | e2e p50 2,440 against 1,024 ms: **+138.4%** | at most 20% | FAIL |
+| Multi-LoRA, concurrency 4 | e2e p50 4,785 against 1,109 ms: **+331.3%** | at most 20% | FAIL |
+| Multi-LoRA, concurrency 16 | e2e p50 5,629 against 1,566 ms: **+259.5%** | at most 20% | FAIL |
+| **Serving** (every level, no invalid level, 0 failed requests in 2,304) | | at most 20% at every level | **FAIL** |
+| Drift (base-again against base) | e2e p50 +0.7%, -0.0%, -0.0% | reported, not judged | none |
+
+- Every cell holds 192 ok requests (64 by 3 repeats), and every request decoded exactly 64 tokens (usage).
+- Single LoRA (run-a alone) against base, e2e p50: +137.6% at c1, +135.2% at c4, +119.6% at c16. Reported, not judged.
+- The base pass is identical, prediction by prediction, to N2.1's (0 of 3,579 differ). run-a differs from N2.1's run-a on 27 predictions (4 change correctness) and run-qlora from N4.1's on 13 (1). Same engine, settings and data; that is the run-to-run noise of the LoRA kernels. The gains match N2.1's (+8.02) and N4.1's (+7.26 against +7.24 here).
+
+### Why multi-LoRA costs so much on this T4 (evidence, then what is not known)
+1. **Most of the overhead is LoRA itself, not the number of adapters.**
+   - Per decode step, `(e2e - ttft) / 63` p50 is: base 15.6, 15.9 and 19.0 ms at c1, c4 and c16; single 37.2, 37.5 and 40.6 ms (about 2.4x, the same at every level); multi 37.3, 71.8 and 75.0 ms.
+   - At c1 the requests go one at a time, one adapter each, and multi equals single (+138.4% against +137.6%).
+   - At c4 and c16 a batch holds requests for three different adapters, and the step time roughly doubles again (71.8 against 37.5 ms at c4).
+   - The offline eval engine shows the same 2x: base's pass 109.7 s, each adapter's 234.6 to 244.8 s (N2.1 saw 117.1 against 241.5 s).
+2. **Prefill is about 2x as well.** TTFT p50, single against base: +97.6% at c1, +123.6% at c4, +139.0% at c16. Multi: +103.9%, +142.7%, +145.0%.
+3. **TPOT is not a valid per-token measure for the adapters in this bench.**
+   - ibench's tpot is (last text chunk - first) / (tokens - 1). For 97% of adapter requests, the last text chunk arrives about 1.5 s (multi at c4 and c16: about 2.8 s) before the stream ends. For base the gap is 1 to 3 ms.
+   - With `ignore_eos` every request decodes 64 tokens, but the adapters' answers end at a median of 24 tokens (the eval passes: 24 or 25, finish_reason stop on 99.9% of rows). After that the adapters stream tokens that add no text.
+   - So their TPOT p50 (13.9 to 16.0 ms for single, below base's) counts only the text part, while e2e counts all 64 decode steps.
+   - Which tokens they emit is not recorded (the bench keeps no text). This is consistent with special tokens after the end of the answer, but not shown.
+   - The judged metric (e2e, OD-10 a) is unaffected: every request has 64 tokens by usage.
+4. **Kernels and settings, as recorded.**
+   - The servers ran with `--enable-lora --max-loras 3` (single: 1) and `--max-lora-rank 16` (run.json engine_extra_args), the adapters' rank, so the rank is not padded.
+   - The vLLM 0.34.0 eval engine in the same session, with the same LoRA settings and max_loras 1, logged "Using PunicaWrapperGPU", then "Using default LoRA kernel configs" (a warning: no tuned Triton LoRA kernel configs for this GPU), and captured CUDA graphs with LoRA on (102 piecewise, 70 full). So the LoRA path was the Triton Punica kernels with untuned default configs under CUDA graphs, not an eager fallback.
+5. **Not known from this run.**
+   - The four bench servers' own logs are in the Kaggle version's saved output (/kaggle/working/n51/engine_logs), not in the results zip, and were not read here. The statement in 4 comes from the eval engine of the same session, not from the servers.
+   - No profiler ran, so the split of the 2.4x between the LoRA shrink/expand kernels, their default configs on sm75, and anything else is not measured.
+   - Whether tuned LoRA kernel configs for the T4, or another vLLM version, would change the result is untested. That is later work and would need its own prereg.
+6. **Reading.** On this T4 with vLLM 0.34.0, serving a rank-16 LoRA on all seven projections of Qwen2.5-1.5B more than doubles the time of every prefill and decode step, and mixing three adapters in a batch doubles the decode step again. The PRD's "no more than 20%" does not hold here, by a wide margin, at every level. The page publishes it as a FAIL with these numbers.
+
+### The noise adapter
+- Replacing run-a's B matrices with seeded noise of the same norm (A unchanged) made a model that answers almost like base: 493 of 3,579 predictions differ from base's, 82 change correctness, and the gain is +0.67 points.
+- The rule blocked it on the gain (below 5 points), not on validity. Its CI (0.17 to 1.17) excludes zero, so on the CI part alone it would have passed. The 5-point bar is what blocked it.
+- A random update of the learned update's norm barely moves this model; that is what blocking a corrupted adapter means here.
+
+### Limits
+- One session, one T4, one vLLM version (0.34.0), and one adapter rank and target set.
+- Client-side latency through ibench's loadgen on the same host's 4 vCPUs.
+- Fixed 64-token decoding with ignore_eos: the adapters' tail tokens carry no text (above).
+- The bench server logs were not inspected (item 5).
+- The bad adapter is one corruption (noise, seed 0).
+- run-2gpu's first eval is in this session; nothing compares it with an earlier one.
 
 ## Kernel metadata for the push (orchestrator)
 Push from `git show t2s-n51-v1:notebooks/kaggle/n51_promote_serve.ipynb` (compared byte for byte with the working copy, as for N4.1), with this kernel-metadata.json beside it:
@@ -51,3 +106,6 @@ Accelerator: GPU T4 x2 (one used). Optional secret `HF_TOKEN`, as before. If Kag
   - (2) stale docs fixed: docs/kaggle.md and spec.md no longer say "not runnable yet" or PREREG_SHA256 None; spec.md no longer names measured_after_failure (every N5.1 step goes through measured()); guards.py's refusal and docstring no longer name the deleted draft.
   - (3) noted as a known limit, not changed. A gate refusal or a generate failure skips every bench, because each step after a failure is skipped and the run lands partial. A bench that ibench stops at its deadline exits 1, so the later benches are skipped too. An incomplete base-again (missing runs) makes serving.json "not comparable" with the reason, so there is no verdict even if base, single and multi finished. The trade is deliberate (D-22): a partial or not-comparable run is published as such rather than judged on part of the plan. The cost is that a late failure can leave the judged comparison (base against multi) without a verdict.
 - 2026-12-11: gates after the review minors. Full suite: 2073 passed, 1 skipped (the contract proof), pytest exit 0, 141.8 s (`ts-n51/suite-m1.log`); `ruff check .` exit 0; `--check` exit 0 on mutate_n51 (239), mutate_n41 (283) and mutate_n31 (137); `node_converge.py N5.1`: PASS, exit 0 (`ts-n51/converge-m1.log`). Breaks: S-hash-check caught. S-hash-set first hashed `{**run, "port", "repeat"}` and survived, because ibench's hashed_config ignores keys outside its field list (the property the fix relies on), so the break was equivalent. It now drops concurrency from the hash, and that is caught (`ts-n51/mut51-hash.log`, `mut51-hash2.log`). The notebook and docs/prereg.md did not change: PREREG_SHA256 is still 915d9903…, the prereg's sha256.
+- 2026-12-11: the measured run. Kernel biplob819/train-to-serve-n51-promote-serve version 1, tag `t2s-n51-v1` (a839e74), pushed 2026-12-10T21:37:01Z, finished 22:51:10Z, session_hours 1.228, $0, failed_step null. Steps (min): setup 2.26, vllm-smoke 3.57, prep 0.81, adapters 0.25, corrupt 0.17, generate 20.11, gate 0.76, bench-base 6.9, bench-single 14.95, bench-multi 17.5, bench-base-again 6.16, serve-report 0.12. That is inside the 1.1-1.7 h expected; no step neared its budget. The adapters mounted through kernel_sources at /kaggle/input/notebooks/biplob819/<kernel>/. adapters-fetch found each one twice (zip and unpacked folder, as the fix of e803a02 expected) and took the zip. The saved output holds n51_results.zip, the fetched and bad adapters, smoke.json and the four engine logs (by design: OD-3 a, L-20). The zip (sha256 89c689ae…, 140 entries) and the kernel log were downloaded by the orchestrator and read as untrusted data (python3 -I).
+  - The first `t2s land --node N5.1` was REFUSED on one problem. adapters-fetch writes its report with sorted keys (run-2gpu, run-a, run-qlora), and the landing compared the labels in the config's order. The test fixture had written them in the config's order, so no test saw it (L-23). Tests first (the fixture now writes the file as the CLI does: 3 landing tests failed), then the landing compares the labels as sets. mutate_n51's L-adapters-list break was rewritten and is caught. The second landing: PASS, full run, every check passing. Its compute-log row listed the levels as text (c1, c16, c4); a test and a fix order them by number.
+- 2026-12-11: gates after the landing. Full suite: 2076 passed, 0 skipped (the contract proof runs now, and a test reproduces the overhead analysis above from the committed files, L-12/L-14), pytest exit 0, 140.0 s (`ts-n51/suite-landed.log`); `ruff check .` exit 0; `--check` exit 0 on mutate_n51 (239), mutate_n41 (283) and mutate_n31 (137); `node_converge.py N5.1`: PASS, exit 0 (proofs and proofs-run skip: no green row; `ts-n51/converge-landed.log`). A dry run of the proofs and proofs-run gates with TS-05 green in memory only (catalog not edited; `ts-n51/dry.py`): proofs PASS (every dimension proven), proofs-run PASS (3 proof tests ran and passed, each checked by name), exit 0 (`ts-n51/dry-landed.log`). TS-05 stays `building`; a fresh verifier flips it.

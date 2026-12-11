@@ -1,0 +1,12 @@
+{
+  "b_tensors": 196,
+  "corruption": "noise",
+  "label": "bad",
+  "scale": null,
+  "seed": 0,
+  "sha256": "5e382fc0fd247cf685694759853b0bcb414e1fbe4d59bdf5cc62b085d0b9e4f7",
+  "simulated": false,
+  "source": "run-a",
+  "source_sha256": "e5cd45d5f50083728e775e8002f6452d5fcaaa9a392c6b7d4716a42f744e528b",
+  "tensors": 392
+}

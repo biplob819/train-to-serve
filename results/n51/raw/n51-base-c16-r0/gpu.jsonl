@@ -1,0 +1,8 @@
+{"run_id": "n51-base-c16-r0", "t_s": 0.0002382299999226234, "gpu_idx": 0, "util_pct": 100.0, "mem_used_mb": 12887.1875, "power_w": 68.18}
+{"run_id": "n51-base-c16-r0", "t_s": 1.0001035250002133, "gpu_idx": 0, "util_pct": 100.0, "mem_used_mb": 12919.1875, "power_w": 69.257}
+{"run_id": "n51-base-c16-r0", "t_s": 2.0001448250000067, "gpu_idx": 0, "util_pct": 100.0, "mem_used_mb": 13025.1875, "power_w": 66.849}
+{"run_id": "n51-base-c16-r0", "t_s": 3.000148502000229, "gpu_idx": 0, "util_pct": 100.0, "mem_used_mb": 13025.1875, "power_w": 69.061}
+{"run_id": "n51-base-c16-r0", "t_s": 4.000114693999876, "gpu_idx": 0, "util_pct": 100.0, "mem_used_mb": 13025.1875, "power_w": 67.437}
+{"run_id": "n51-base-c16-r0", "t_s": 5.000163548000273, "gpu_idx": 0, "util_pct": 100.0, "mem_used_mb": 13025.1875, "power_w": 66.808}
+{"run_id": "n51-base-c16-r0", "t_s": 6.00028862399995, "gpu_idx": 0, "util_pct": 100.0, "mem_used_mb": 13025.1875, "power_w": 66.024}
+{"run_id": "n51-base-c16-r0", "t_s": 7.00011338000013, "gpu_idx": 0, "util_pct": 100.0, "mem_used_mb": 13025.1875, "power_w": 68.319}
