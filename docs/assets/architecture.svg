@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 755" width="820" height="755" role="img" aria-label="Train to Serve: how the experiment is built">
-<title>Train to Serve: how the experiment is built</title><style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 841" width="1300" height="841" role="img" aria-label="How Train to Serve is built: components, interfaces and data">
+<title>How Train to Serve is built: components, interfaces and data</title><style>
 text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:13px;fill:#191919}
 .t{font-weight:600}.small{font-size:11px;fill:#555555}.gt{font-weight:700;font-size:14px}
 .box{stroke-width:1.5}.built{fill:#eef5fd;stroke:#257de0}.nb{fill:#ffffff;stroke:#8a8a8a;stroke-dasharray:6 4}
@@ -9,73 +9,103 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .arrow{stroke:#444444;stroke-width:1.5;fill:none;marker-end:url(#head)}
 </style>
 <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444444"/></marker></defs>
-<rect x="0" y="0" width="820" height="755" fill="#ffffff"/>
-<text class="gt" x="16" y="24">Train to Serve: how the experiment is built</text>
-<rect class="grp grp" x="24" y="66" width="372" height="645" rx="10"/>
-<text class="gt" x="36" y="86">Kaggle, free T4 GPUs</text>
-<rect class="grp grp" x="444" y="66" width="352" height="645" rx="10"/>
-<text class="gt" x="456" y="86">Laptop</text>
-<path class="arrow" d="M210.0,171 V191"/>
-<path class="arrow" d="M210.0,247 V267"/>
-<path class="arrow" d="M210.0,340 V360"/>
-<path class="arrow" d="M210.0,433 V453"/>
-<path class="arrow" d="M210.0,526 V546"/>
-<path class="arrow" d="M210.0,619 V639"/>
-<path class="arrow" d="M380,668.0 H420.0 V246.5 H458"/>
-<text class="small" x="386" y="240.5">downloaded</text>
-<path class="arrow" d="M620.0,282 V320"/>
-<path class="arrow" d="M620.0,393 V431"/>
-<path class="arrow" d="M620.0,487 V525"/>
-<rect class="box gpu" x="40" y="100" width="340" height="71" rx="6"/>
-<text class="t" x="50" y="123">Kaggle notebook, pinned to a tag</text>
-<text x="50" y="140">clones the code at the tag, checks the</text>
-<text x="50" y="157">pre-registration, budgets each step</text>
-<rect class="box gpu" x="40" y="193" width="340" height="54" rx="6"/>
-<text class="t" x="50" y="216">Prepare the data</text>
-<text x="50" y="233">the committed held-out ids, the same hash</text>
-<rect class="box gpu" x="40" y="269" width="340" height="71" rx="6"/>
-<text class="t" x="50" y="292">Train</text>
-<text x="50" y="309">LoRA, QLoRA; one GPU or two with DDP</text>
-<text x="50" y="326">loss, tokens/s, memory at every step</text>
-<rect class="box gpu" x="40" y="362" width="340" height="71" rx="6"/>
-<text class="t" x="50" y="385">Evaluate</text>
-<text x="50" y="402">one vLLM engine for every pass</text>
-<text x="50" y="419">base and every adapter, same settings</text>
-<rect class="box gpu" x="40" y="455" width="340" height="71" rx="6"/>
-<text class="t" x="50" y="478">Promotion gate</text>
-<text x="50" y="495">three trained adapters and a</text>
-<text x="50" y="512">deliberately corrupted adapter</text>
-<rect class="box gpu" x="40" y="548" width="340" height="71" rx="6"/>
-<text class="t" x="50" y="571">Serving benchmark</text>
-<text x="50" y="588">base, single, multi, base-again</text>
-<text x="50" y="605">three levels of concurrency, repeats</text>
-<rect class="box data" x="40" y="641" width="340" height="54" rx="6"/>
-<text class="t" x="50" y="664">Results zip</text>
-<text x="50" y="681">results only, never model weights</text>
-<rect class="box cpu" x="460" y="100" width="320" height="71" rx="6"/>
-<text class="t" x="470" y="123">CPU pipeline and tests</text>
-<text x="470" y="140">the same steps on a tiny model,</text>
-<text x="470" y="157">no GPU and no network</text>
-<rect class="box cpu" x="460" y="211" width="320" height="71" rx="6"/>
-<text class="t" x="470" y="234">Landing check</text>
-<text x="470" y="251">the zip against the tag, the</text>
-<text x="470" y="268">pre-registration and the hashes</text>
-<rect class="box data" x="460" y="322" width="320" height="71" rx="6"/>
-<text class="t" x="470" y="345">Committed results</text>
-<text x="470" y="362">run summaries, eval passes,</text>
-<text x="470" y="379">gate and serving reports</text>
-<rect class="box data" x="460" y="433" width="320" height="54" rx="6"/>
-<text class="t" x="470" y="456">Run registry</text>
-<text x="470" y="473">SQLite: runs, metrics, adapters</text>
-<rect class="box out" x="460" y="527" width="320" height="54" rx="6"/>
-<text class="t" x="470" y="550">Dashboard</text>
-<text x="470" y="567">static page, every number traced</text>
-<rect class="box gpu" x="16" y="729" width="14" height="14" rx="3"/>
-<text class="small" x="36" y="740">runs on Kaggle GPUs</text>
-<rect class="box cpu" x="179.0" y="729" width="14" height="14" rx="3"/>
-<text class="small" x="199.0" y="740">runs on a laptop CPU</text>
-<rect class="box data" x="349.0" y="729" width="14" height="14" rx="3"/>
-<text class="small" x="369.0" y="740">committed data</text>
-<rect class="box out" x="477.0" y="729" width="14" height="14" rx="3"/>
-<text class="small" x="497.0" y="740">what readers see</text>
+<rect x="0" y="0" width="1300" height="841" fill="#ffffff"/>
+<text class="gt" x="16" y="24">How Train to Serve is built: components, interfaces and data</text>
+<rect class="grp grp" x="24" y="70" width="876" height="715" rx="10"/>
+<text class="gt" x="36" y="90">Kaggle notebook, 2x T4 GPUs (free tier)</text>
+<rect class="grp grp" x="924" y="70" width="362" height="161.0" rx="10"/>
+<text class="gt" x="936" y="90">GitHub</text>
+<rect class="grp grp" x="924" y="271.0" width="362" height="425.0" rx="10"/>
+<text class="gt" x="936" y="291.0">Laptop</text>
+<path class="arrow" d="M940,175.5 H680.0 V175.5 H422"/>
+<text class="small" x="426" y="169.5">git clone at a pinned tag</text>
+<path class="arrow" d="M230.0,245 V277"/>
+<path class="arrow" d="M230.0,384 V416"/>
+<path class="arrow" d="M230.0,540 V572"/>
+<text class="small" x="236.0" y="561.0">adapter files</text>
+<path class="arrow" d="M420,331.5 H444.0 V331.5 H466"/>
+<path class="arrow" d="M420,618.0 L444.0,618.0 L444.0,343.5 L466,343.5"/>
+<path class="arrow" d="M444.0,618.0 L444.0,462.0 L466,462.0"/>
+<path class="arrow" d="M668.0,556 V508"/>
+<text class="small" x="674.0" y="535.0">OpenAI-compatible HTTP API</text>
+<path class="arrow" d="M668.0,644 V692"/>
+<text class="small" x="674.0" y="673.0">raw per-request runs</text>
+<path class="arrow" d="M868,729.5 L912,729.5 L912,342.5 L938,342.5"/>
+<path class="arrow" d="M1105.0,378.0 V410.0"/>
+<text class="small" x="1111.0" y="399.0">if every check passes</text>
+<path class="arrow" d="M1105.0,483.0 V515.0"/>
+<path class="arrow" d="M1105.0,571.0 V603.0"/>
+<rect class="box gpu" x="40" y="106" width="380" height="139" rx="6"/>
+<text class="t" x="50" y="129">Notebook setup</text>
+<text x="50" y="146">clones the code at a pinned git tag</text>
+<text x="50" y="163">checks the pre-registration&#x27;s hash first</text>
+<text x="50" y="180">vLLM 0.34.0 in its own venv (0.32.0 on CUDA 12)</text>
+<text x="50" y="197">bitsandbytes 0.50.2 for QLoRA</text>
+<text x="50" y="214">Kaggle&#x27;s PyTorch and PEFT, versions logged</text>
+<text x="50" y="231">each step a process group with a time budget</text>
+<rect class="box data" x="40" y="279" width="380" height="105" rx="6"/>
+<text class="t" x="50" y="302">Synthetic text-to-SQL data</text>
+<text x="50" y="319">Apache-2.0 dataset at a pinned Hub revision</text>
+<text x="50" y="336">99,500 training rows and 500 validation rows</text>
+<text x="50" y="353">3,579 held-out rows: gold SQL that runs in SQLite</text>
+<text x="50" y="370">held-out ids committed; data hash checked</text>
+<rect class="box gpu" x="40" y="418" width="380" height="122" rx="6"/>
+<text class="t" x="50" y="441">Training: PyTorch + PEFT</text>
+<text x="50" y="458">Qwen2.5-1.5B-Instruct at a pinned revision, fp16</text>
+<text x="50" y="475">LoRA rank 16 on all seven projection matrices</text>
+<text x="50" y="492">QLoRA: NF4-quantized base through bitsandbytes</text>
+<text x="50" y="509">DDP over NCCL on both T4s, launched by torchrun</text>
+<text x="50" y="526">loss, tokens/s and peak memory logged per step</text>
+<rect class="box data" x="40" y="574" width="380" height="88" rx="6"/>
+<text class="t" x="50" y="597">Adapter artifacts, outside git</text>
+<text x="50" y="614">safetensors in the notebook&#x27;s output</text>
+<text x="50" y="631">sha256 in each run summary; never committed</text>
+<text x="50" y="648">loaded into vLLM by name</text>
+<rect class="box gpu" x="468" y="279" width="400" height="105" rx="6"/>
+<text class="t" x="478" y="302">Held-out evaluation</text>
+<text x="478" y="319">vLLM offline engine, greedy, every setting explicit</text>
+<text x="478" y="336">base and every adapter in the same engine</text>
+<text x="478" y="353">SQLite execution scoring: predicted against gold</text>
+<text x="478" y="370">paired bootstrap CI, then the promotion gate</text>
+<rect class="box gpu" x="468" y="418" width="400" height="88" rx="6"/>
+<text class="t" x="478" y="441">vLLM server on one T4</text>
+<text x="478" y="458">--enable-lora --max-loras 3 --max-lora-rank 16</text>
+<text x="478" y="475">setups: base, base + 1 adapter, base + 3</text>
+<text x="478" y="492">prefix caching disabled explicitly</text>
+<rect class="box gpu" x="468" y="556" width="400" height="88" rx="6"/>
+<text class="t" x="478" y="579">ibench load generator (inference-bench v0.4.1)</text>
+<text x="478" y="596">closed loop at concurrency 1, 4 and 16</text>
+<text x="478" y="613">held-out prompts, 64 output tokens, 3 repeats</text>
+<text x="478" y="630">end-to-end, first-token and per-token latency</text>
+<rect class="box data" x="468" y="694" width="400" height="71" rx="6"/>
+<text class="t" x="478" y="717">Results zip, downloaded to the laptop</text>
+<text x="478" y="734">summaries, eval passes, gate and serving reports,</text>
+<text x="478" y="751">raw per-request runs, pip freezes; no weights</text>
+<rect class="box data" x="940" y="140.0" width="330" height="71" rx="6"/>
+<text class="t" x="950" y="163.0">Code repository (GitHub)</text>
+<text x="950" y="180.0">code, configs and the pre-registration</text>
+<text x="950" y="197.0">one git tag per GPU run</text>
+<rect class="box cpu" x="940" y="307.0" width="330" height="71" rx="6"/>
+<text class="t" x="950" y="330.0">Landing check</text>
+<text x="950" y="347.0">unzips the results and checks them against</text>
+<text x="950" y="364.0">the tag, the pre-registration and the hashes</text>
+<rect class="box data" x="940" y="412.0" width="330" height="71" rx="6"/>
+<text class="t" x="950" y="435.0">Committed results</text>
+<text x="950" y="452.0">run summaries, eval passes, gate and</text>
+<text x="950" y="469.0">serving reports, raw runs</text>
+<rect class="box data" x="940" y="517.0" width="330" height="54" rx="6"/>
+<text class="t" x="950" y="540.0">Run registry</text>
+<text x="950" y="557.0">SQLite: runs, metrics, adapter hashes</text>
+<rect class="box out" x="940" y="605.0" width="330" height="71" rx="6"/>
+<text class="t" x="950" y="628.0">Dashboard</text>
+<text x="950" y="645.0">static HTML from committed results only,</text>
+<text x="950" y="662.0">deployed to GitHub Pages</text>
+<rect class="box gpu" x="16" y="815" width="14" height="14" rx="3"/>
+<text class="small" x="36" y="826">runs in the Kaggle notebook (2x T4)</text>
+<rect class="box cpu" x="291.0" y="815" width="14" height="14" rx="3"/>
+<text class="small" x="311.0" y="826">runs on the laptop</text>
+<rect class="box data" x="447.0" y="815" width="14" height="14" rx="3"/>
+<text class="small" x="467.0" y="826">data, code and artifacts</text>
+<rect class="box out" x="645.0" y="815" width="14" height="14" rx="3"/>
+<text class="small" x="665.0" y="826">what readers see</text>
 </svg>

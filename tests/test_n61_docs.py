@@ -82,6 +82,7 @@ def test_the_architecture_is_the_build_view_with_boundaries_interfaces_and_data(
         assert want in arch, want
     _, boxes = diagrams.BUILDERS["architecture.svg"]()
     assert {b.kind for b in boxes} == {"gpu", "cpu", "data", "out"}
+    assert unsourced(numbers_in(arch)) == []  # row counts, levels, ranks: committed values; versions are not numbers
 
 
 def test_the_data_flow_names_every_step_of_a_row():

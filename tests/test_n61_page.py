@@ -405,7 +405,7 @@ def test_the_system_design_outcomes_are_the_published_results():
     out = boxes_text("system-design.svg")
     train, gate, serve = out["train-out"], out["gate-out"], out["serve-out"]
     assert f"+{pr['gain']:.2f} points" in train
-    assert "a second GPU helped, but short of ideal" in train.lower() and f"{sc['efficiency']:.3f} of ideal" in train
+    assert "a second gpu helped, but short of ideal" in train.lower() and f"{sc['efficiency']:.3f} of ideal" in train
     assert q["memory_saving_mb"] > 0 and q["speed_ratio"] < 1 and q["exec_acc_diff"] < 0
     assert "QLoRA saved little memory and was slower" in train
     assert f"{q['memory_saving_mb']:.0f} MiB" in train and f"{q['speed_ratio']:.3f} of LoRA's speed" in train

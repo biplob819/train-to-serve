@@ -54,6 +54,7 @@ class Arrow:
     b: str
     label: str = ""
     side: str = "down"  # down | right | left | up
+    via: tuple[tuple[float, float], ...] = ()  # explicit route (first point to last), overrides side
 
 
 STYLE = """
@@ -88,7 +89,10 @@ def render(title: str, width: int, height: int, groups: list[Group], boxes: list
         out.append(f'<text class="gt" x="{g.x + 12}" y="{g.y + 20}">{_esc(g.title)}</text>')
     for ar in arrows:
         a, b = by[ar.a], by[ar.b]
-        if ar.side == "down":
+        if ar.via:
+            path = "M" + " L".join(f"{x},{y}" for x, y in ar.via)
+            lx, ly = ar.via[0][0] + 6, ar.via[0][1] - 6
+        elif ar.side == "down":
             x1, y1, x2, y2 = a.x + a.w / 2, a.y + a.h, b.x + b.w / 2, b.y
             path = (f"M{x1},{y1} V{y2 - 2}" if abs(x1 - x2) <= 1
                     else f"M{x1},{y1} V{(y1 + y2) / 2} H{x2} V{y2 - 2}")
@@ -217,46 +221,88 @@ def system_design() -> tuple[str, list[Box]]:
     return svg, boxes
 
 
-# ---- how the experiment is built ---------------------------------------------------------------------------------
+# ---- how it is built: the build view, for engineers ----------------------------------------------------------------
+# Components by boundary (the Kaggle notebook on two T4s, GitHub, the laptop), the interfaces between them (the
+# tag-pinned clone, the results zip, adapter files outside git, the OpenAI-compatible HTTP API) and the data, with
+# the versions the repo pins (tests/test_n61_docs.py reads them from the notebooks and pyproject.toml).
 
 EXP_LEGEND = [("gpu", "runs on Kaggle GPUs"), ("cpu", "runs on a laptop CPU"), ("data", "committed data"),
               ("out", "what readers see")]
+ARCH_LEGEND = [("gpu", "runs in the Kaggle notebook (2x T4)"), ("cpu", "runs on the laptop"),
+               ("data", "data, code and artifacts"), ("out", "what readers see")]
 
 
 def architecture() -> tuple[str, list[Box]]:
-    kag = stack([
-        ("nb", "Kaggle notebook, pinned to a tag", ["clones the code at the tag, checks the", "pre-registration, budgets each step"]),
-        ("prep", "Prepare the data", ["the committed held-out ids, the same hash"]),
-        ("train", "Train", ["LoRA, QLoRA; one GPU or two with DDP", "loss, tokens/s, memory at every step"]),
-        ("eval", "Evaluate", ["one vLLM engine for every pass", "base and every adapter, same settings"]),
-        ("gate", "Promotion gate", ["three trained adapters and a", "deliberately corrupted adapter"]),
-        ("bench", "Serving benchmark", ["base, single, multi, base-again", "three levels of concurrency, repeats"]),
-        ("zip", "Results zip", ["results only, never model weights"]),
-    ], 40, 100, 340, "gpu", gap=22)
-    for b in kag:
-        if b.id == "zip":
-            b.kind = "data"
-    laptop = stack([
-        ("cpu", "CPU pipeline and tests", ["the same steps on a tiny model,", "no GPU and no network"]),
-        ("land", "Landing check", ["the zip against the tag, the", "pre-registration and the hashes"]),
-        ("results", "Committed results", ["run summaries, eval passes,", "gate and serving reports"]),
-        ("registry", "Run registry", ["SQLite: runs, metrics, adapters"]),
-        ("site", "Dashboard", ["static page, every number traced"]),
-    ], 460, 100, 320, "cpu", gap=40)
-    for b in laptop:
-        if b.id in ("results", "registry"):
-            b.kind = "data"
-        if b.id == "site":
-            b.kind = "out"
-    boxes = kag + laptop
-    bottom = max(b.y + b.h for b in boxes)
-    height = int(bottom + 60)
-    groups = [Group(24, 66, 372, bottom - 50, "Kaggle, free T4 GPUs", "grp"),
-              Group(444, 66, 352, bottom - 50, "Laptop", "grp")]
-    arrows = [Arrow(kag[i].id, kag[i + 1].id) for i in range(len(kag) - 1)]
-    arrows += [Arrow("zip", "land", "downloaded", "right"), Arrow("land", "results"), Arrow("results", "registry"),
-               Arrow("registry", "site")]
-    svg = render("Train to Serve: how the experiment is built", 820, height, groups, boxes, arrows, EXP_LEGEND)
+    c1, w1, c2, w2, c3, w3 = 40, 380, 468, 400, 940, 330
+    setup = Box("setup", c1, 106, w1, "Notebook setup", [
+        "clones the code at a pinned git tag", "checks the pre-registration's hash first",
+        "vLLM 0.34.0 in its own venv (0.32.0 on CUDA 12)", "bitsandbytes 0.50.2 for QLoRA",
+        "Kaggle's PyTorch and PEFT, versions logged", "each step a process group with a time budget"], "gpu")
+    data = Box("data", c1, 0, w1, "Synthetic text-to-SQL data", [
+        "Apache-2.0 dataset at a pinned Hub revision", "99,500 training rows and 500 validation rows",
+        "3,579 held-out rows: gold SQL that runs in SQLite", "held-out ids committed; data hash checked"], "data")
+    train = Box("train", c1, 0, w1, "Training: PyTorch + PEFT", [
+        "Qwen2.5-1.5B-Instruct at a pinned revision, fp16", "LoRA rank 16 on all seven projection matrices",
+        "QLoRA: NF4-quantized base through bitsandbytes", "DDP over NCCL on both T4s, launched by torchrun",
+        "loss, tokens/s and peak memory logged per step"], "gpu")
+    adapters = Box("adapters", c1, 0, w1, "Adapter artifacts, outside git", [
+        "safetensors in the notebook's output", "sha256 in each run summary; never committed",
+        "loaded into vLLM by name"], "data")
+    y = setup.y + setup.h + 34
+    for bx in (data, train, adapters):
+        bx.y = y
+        y += bx.h + 34
+    evaluate = Box("eval", c2, data.y, w2, "Held-out evaluation", [
+        "vLLM offline engine, greedy, every setting explicit", "base and every adapter in the same engine",
+        "SQLite execution scoring: predicted against gold", "paired bootstrap CI, then the promotion gate"],
+        "gpu")
+    server = Box("server", c2, train.y, w2, "vLLM server on one T4", [
+        "--enable-lora --max-loras 3 --max-lora-rank 16", "setups: base, base + 1 adapter, base + 3",
+        "prefix caching disabled explicitly"], "gpu")
+    loadgen = Box("loadgen", c2, server.y + server.h + 50, w2, "ibench load generator (inference-bench v0.4.1)", [
+        "closed loop at concurrency 1, 4 and 16", "held-out prompts, 64 output tokens, 3 repeats",
+        "end-to-end, first-token and per-token latency"], "gpu")
+    zip_ = Box("zip", c2, loadgen.y + loadgen.h + 50, w2, "Results zip, downloaded to the laptop", [
+        "summaries, eval passes, gate and serving reports,", "raw per-request runs, pip freezes; no weights"],
+        "data")
+    repo = Box("repo", c3, setup.y + setup.h / 2 - 35.5, w3, "Code repository (GitHub)", [
+        "code, configs and the pre-registration", "one git tag per GPU run"], "data")
+    laptop = [Box("land", c3, 0, w3, "Landing check", ["unzips the results and checks them against",
+                                                        "the tag, the pre-registration and the hashes"], "cpu"),
+              Box("results", c3, 0, w3, "Committed results", ["run summaries, eval passes, gate and",
+                                                              "serving reports, raw runs"], "data"),
+              Box("registry", c3, 0, w3, "Run registry", ["SQLite: runs, metrics, adapter hashes"], "data"),
+              Box("site", c3, 0, w3, "Dashboard", ["static HTML from committed results only,",
+                                                   "deployed to GitHub Pages"], "out")]
+    y = repo.y + repo.h + 96
+    for bx in laptop:
+        bx.y = y
+        y += bx.h + 34
+    land = laptop[0]
+    boxes = [setup, data, train, adapters, evaluate, server, loadgen, zip_, repo, *laptop]
+    kag_bottom = zip_.y + zip_.h + 20
+    height = int(max(kag_bottom, laptop[-1].y + laptop[-1].h + 20) + 56)
+    groups = [Group(24, 70, 876, kag_bottom - 70, "Kaggle notebook, 2x T4 GPUs (free tier)", "grp"),
+              Group(c3 - 16, 70, w3 + 32, repo.y + repo.h + 20 - 70, "GitHub", "grp"),
+              Group(c3 - 16, land.y - 36, w3 + 32, laptop[-1].y + laptop[-1].h + 20 - (land.y - 36), "Laptop",
+                    "grp")]
+    gx = (c1 + w1 + c2) / 2  # the gap between the two Kaggle columns
+    am = adapters.y + adapters.h / 2
+    zx, zy, lm = c2 + w2, zip_.y + zip_.h / 2, land.y + land.h / 2
+    arrows = [Arrow("repo", "setup", "git clone at a pinned tag", "left"), Arrow("setup", "data"),
+              Arrow("data", "train"), Arrow("train", "adapters", "adapter files"),
+              Arrow("data", "eval", "", "right"),
+              Arrow("adapters", "eval", "", via=((c1 + w1, am), (gx, am), (gx, data.y + data.h / 2 + 12),
+                                                 (c2 - 2, data.y + data.h / 2 + 12))),
+              Arrow("adapters", "server", "", via=((gx, am), (gx, server.y + server.h / 2),
+                                                   (c2 - 2, server.y + server.h / 2))),
+              Arrow("loadgen", "server", "OpenAI-compatible HTTP API", "up"),
+              Arrow("loadgen", "zip", "raw per-request runs"),
+              Arrow("zip", "land", "", via=((zx, zy), (912, zy), (912, lm), (c3 - 2, lm))),
+              Arrow("land", "results", "if every check passes"), Arrow("results", "registry"),
+              Arrow("registry", "site")]
+    svg = render("How Train to Serve is built: components, interfaces and data", 1300, height, groups, boxes,
+                 arrows, ARCH_LEGEND)
     return svg, boxes
 
 
