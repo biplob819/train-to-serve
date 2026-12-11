@@ -121,12 +121,14 @@ def _results(tmp: Path, expect) -> Path:
     cfg = expect.serve_cfg
     _eval(res)
     (res / "smoke.json").write_text(json.dumps(SMOKE))
+    # As `t2s adapters-fetch` writes it (cli._write_report: sort_keys=True), so the labels are in sorted order, not
+    # the config's (the first landing of the real run was refused on exactly this).
     (res / "adapters.json").write_text(json.dumps({"ok": True, "problems": [], "adapters": {
         lab: {"sha256": s, "expected_sha256": s, "source": f"/kaggle/input/k/{lab}.zip", "bytes": 73911112}
-        for lab, s in EXPECTED.items()}}))
+        for lab, s in EXPECTED.items()}}, indent=2, sort_keys=True))
     (res / "bad_adapter.json").write_text(json.dumps({
         "label": "bad", "source": "run-a", "source_sha256": EXPECTED["run-a"], "corruption": "noise", "seed": 0,
-        "scale": None, "sha256": BAD_SHA, "b_tensors": 196, "simulated": False}))
+        "scale": None, "sha256": BAD_SHA, "b_tensors": 196, "simulated": False}, indent=2, sort_keys=True))
     rep = gate.decide(res / "eval", base="base", candidates=list(cfg["gate"]["candidates"]),
                       expected={**EXPECTED, "bad": BAD_SHA}, bad="bad", rule="highest_exec_acc", named=None, seed=0,
                       model=expect.train_cfg["model"]["name"], revision=expect.train_cfg["model"]["revision"])
