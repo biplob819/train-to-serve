@@ -52,3 +52,7 @@ workflow that deploys `site/` is committed. Nothing pushed.
   Dry run with TS-06 green in the working tree only (catalog restored, not committed): proofs PASS (every dimension
   proven), proofs-run PASS (3 proof tests ran and passed, each checked by name), exit 0 (`ts-n61/dry.log`). TS-06
   stays `building`; a fresh verifier flips it.
+- 2026-12-11: the final grep found the compute log's "What ran" text quoted verbatim in the dashboard's cost table,
+  with a decision id, tags and kernel names. Tests first (a new dashboard test failed on it), then each row is shown
+  with a plain label of the builder's; the date, GPU, hours and cost cells stay traced to the log, and the builder
+  refuses a log row it has no label for.

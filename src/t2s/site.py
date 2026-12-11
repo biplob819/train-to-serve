@@ -55,6 +55,12 @@ SETUPS = [("base", "base model alone"), ("single", "one adapter"), ("multi", "th
 CANDIDATES = [("run-a", "LoRA, one GPU"), ("run-2gpu", "LoRA, two GPUs (DDP)"), ("run-qlora", "QLoRA, one GPU"),
               ("bad", "deliberately corrupted (noise)")]
 AGGS = {"sum": sum, "count": len, "max": max, "min": min}
+# A plain label for each compute-log row, in order; the log's own "What ran" text carries tags and ids.
+COST_LABELS = ["LoRA baseline, first attempt (stopped before training on a library version; not used)",
+               "LoRA baseline and its seeded rerun, evaluation and promotion rule",
+               "two-GPU scaling: DDP on two GPUs and the one-GPU rate",
+               "LoRA against QLoRA, and the full fine-tune memory probe",
+               "promotion gate and multi-LoRA serving benchmark"]
 
 
 class SiteError(Exception):
@@ -508,13 +514,15 @@ first base run. Source: {code(sv)} and the raw runs under {code('results/n51/raw
 
 def section_cost(pg: Page) -> str:
     log = pg.value(COST_LOG, "/rows")
+    if len(log) != len(COST_LABELS):
+        raise SiteError(f"{COST_LOG} has {len(log)} rows, the page labels {len(COST_LABELS)}: label the new row")
     rows = []
     for i in range(len(log)):
         b = f"/rows/{i}"
         rows.append(f"<tr><td>{pg.n(COST_LOG, b + '/Date', 's')}</td><td class='small'>{pg.n(COST_LOG, b + '/GPU', 's')}</td>"
                     f"<td class='small'>{pg.n(COST_LOG, b + '/Hours', 's')}</td>"
                     f"<td>${pg.n(COST_LOG, b + '/Cost (USD)', '.2f')}</td>"
-                    f"<td class='small'>{pg.n(COST_LOG, b + '/What ran', 's')}</td></tr>")
+                    f"<td>{esc(COST_LABELS[i])}</td></tr>")
     dev = []
     for src, run, name in ((SCALING, "run-1gpu", "one GPU"), (SCALING, "run-2gpu", "two GPUs, DDP"),
                            (METHODS, "run-lora", "LoRA"), (METHODS, "run-qlora", "QLoRA")):
@@ -531,7 +539,7 @@ before training on a library version and was logged, not used. Device-hours coun
 <th>Device-hours, whole run</th><th>Source</th></tr></thead><tbody>{''.join(dev)}</tbody></table></div>
 <div class="scroll"><table><thead><tr><th>Date</th><th>GPU</th><th>Hours</th><th>Cost</th><th>What ran</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div>
-<p class="small">From {code(COST_LOG)}, one row per GPU session.</p>
+<p class="small">Date, GPU, hours and cost from {code(COST_LOG)}, one row per GPU session; the full description of each is there.</p>
 </section>"""
 
 

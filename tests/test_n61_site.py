@@ -410,3 +410,11 @@ def test_make_site_builds_and_checks_the_page():
         m = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", mk, re.MULTILINE)
         assert m and cmd in m.group(1), target
     assert site.main(["check"]) == 0
+
+
+def test_the_page_shows_no_decision_or_lesson_ids_or_internal_tags():
+    """The owner's page rule 1, applied to the dashboard: plain words, no ids, tags, commands or module names."""
+    r = parse(PAGE.read_text())
+    texts = r.visible + ["".join(t) for _, t in r.traced]
+    bad = re.compile(r"\b[DL]-\d+\b|\bt2s-n\d|\bmake [a-z]|\bt2s\.[a-z]|\bibench\.[a-z]|\bkernel biplob819/")
+    assert [t for t in texts if bad.search(t)] == []
