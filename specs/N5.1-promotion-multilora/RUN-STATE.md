@@ -24,7 +24,7 @@
 
 ### Why multi-LoRA costs so much on this T4 (evidence, then what is not known)
 1. **Most of the overhead is LoRA itself, not the number of adapters.**
-   - Per decode step, `(e2e - ttft) / 63` p50 is: base 15.6, 15.9 and 19.0 ms at c1, c4 and c16; single 37.2, 37.5 and 40.6 ms (about 2.4x, the same at every level); multi 37.3, 71.8 and 75.0 ms.
+   - Per decode step, `(e2e - ttft) / 63` p50 is: base 15.6, 15.9 and 19.0 ms at c1, c4 and c16; single 37.2, 37.5 and 40.6 ms (2.39x, 2.36x and 2.14x base's at c1, c4 and c16); multi 37.3, 71.8 and 75.0 ms.
    - At c1 the requests go one at a time, one adapter each, and multi equals single (+138.4% against +137.6%).
    - At c4 and c16 a batch holds requests for three different adapters, and the step time roughly doubles again (71.8 against 37.5 ms at c4).
    - The offline eval engine shows the same 2x: base's pass 109.7 s, each adapter's 234.6 to 244.8 s (N2.1 saw 117.1 against 241.5 s).
@@ -39,7 +39,7 @@
    - The servers ran with `--enable-lora --max-loras 3` (single: 1) and `--max-lora-rank 16` (run.json engine_extra_args), the adapters' rank, so the rank is not padded.
    - The vLLM 0.34.0 eval engine in the same session, with the same LoRA settings and max_loras 1, logged "Using PunicaWrapperGPU", then "Using default LoRA kernel configs" (a warning: no tuned Triton LoRA kernel configs for this GPU), and captured CUDA graphs with LoRA on (102 piecewise, 70 full). So the LoRA path was the Triton Punica kernels with untuned default configs under CUDA graphs, not an eager fallback.
 5. **Not known from this run.**
-   - The four bench servers' own logs are in the Kaggle version's saved output (/kaggle/working/n51/engine_logs), not in the results zip, and were not read here. The statement in 4 comes from the eval engine of the same session, not from the servers.
+   - The four bench servers' own logs are in the Kaggle version's saved output (/kaggle/working/n51/engine_logs), not in the results zip. The orchestrator downloaded and read them after the landing (2026-12-11): single.log and multi.log each log "Using PunicaWrapperGPU" and "Using default LoRA kernel configs" and capture CUDA graphs with LoRA on (102 piecewise, 70 full). base.log and base-again.log capture 51 piecewise and 35 full graphs. Each server answered 648 completions with 200. So item 4 holds for the servers themselves.
    - No profiler ran, so the split of the 2.4x between the LoRA shrink/expand kernels, their default configs on sm75, and anything else is not measured.
    - Whether tuned LoRA kernel configs for the T4, or another vLLM version, would change the result is untested. That is later work and would need its own prereg.
 6. **Reading.** On this T4 with vLLM 0.34.0, serving a rank-16 LoRA on all seven projections of Qwen2.5-1.5B more than doubles the time of every prefill and decode step, and mixing three adapters in a batch doubles the decode step again. The PRD's "no more than 20%" does not hold here, by a wide margin, at every level. The page publishes it as a FAIL with these numbers.
@@ -53,7 +53,7 @@
 - One session, one T4, one vLLM version (0.34.0), and one adapter rank and target set.
 - Client-side latency through ibench's loadgen on the same host's 4 vCPUs.
 - Fixed 64-token decoding with ignore_eos: the adapters' tail tokens carry no text (above).
-- The bench server logs were not inspected (item 5).
+- The bench server logs are outside the results zip (Kaggle saved output only); they were read after the landing (item 5).
 - The bad adapter is one corruption (noise, seed 0).
 - run-2gpu's first eval is in this session; nothing compares it with an earlier one.
 
@@ -109,3 +109,13 @@ Accelerator: GPU T4 x2 (one used). Optional secret `HF_TOKEN`, as before. If Kag
 - 2026-12-11: the measured run. Kernel biplob819/train-to-serve-n51-promote-serve version 1, tag `t2s-n51-v1` (a839e74), pushed 2026-12-10T21:37:01Z, finished 22:51:10Z, session_hours 1.228, $0, failed_step null. Steps (min): setup 2.26, vllm-smoke 3.57, prep 0.81, adapters 0.25, corrupt 0.17, generate 20.11, gate 0.76, bench-base 6.9, bench-single 14.95, bench-multi 17.5, bench-base-again 6.16, serve-report 0.12. That is inside the 1.1-1.7 h expected; no step neared its budget. The adapters mounted through kernel_sources at /kaggle/input/notebooks/biplob819/<kernel>/. adapters-fetch found each one twice (zip and unpacked folder, as the fix of e803a02 expected) and took the zip. The saved output holds n51_results.zip, the fetched and bad adapters, smoke.json and the four engine logs (by design: OD-3 a, L-20). The zip (sha256 89c689ae…, 140 entries) and the kernel log were downloaded by the orchestrator and read as untrusted data (python3 -I).
   - The first `t2s land --node N5.1` was REFUSED on one problem. adapters-fetch writes its report with sorted keys (run-2gpu, run-a, run-qlora), and the landing compared the labels in the config's order. The test fixture had written them in the config's order, so no test saw it (L-23). Tests first (the fixture now writes the file as the CLI does: 3 landing tests failed), then the landing compares the labels as sets. mutate_n51's L-adapters-list break was rewritten and is caught. The second landing: PASS, full run, every check passing. Its compute-log row listed the levels as text (c1, c16, c4); a test and a fix order them by number.
 - 2026-12-11: gates after the landing. Full suite: 2076 passed, 0 skipped (the contract proof runs now, and a test reproduces the overhead analysis above from the committed files, L-12/L-14), pytest exit 0, 140.0 s (`ts-n51/suite-landed.log`); `ruff check .` exit 0; `--check` exit 0 on mutate_n51 (239), mutate_n41 (283) and mutate_n31 (137); `node_converge.py N5.1`: PASS, exit 0 (proofs and proofs-run skip: no green row; `ts-n51/converge-landed.log`). A dry run of the proofs and proofs-run gates with TS-05 green in memory only (catalog not edited; `ts-n51/dry.py`): proofs PASS (every dimension proven), proofs-run PASS (3 proof tests ran and passed, each checked by name), exit 0 (`ts-n51/dry-landed.log`). TS-05 stays `building`; a fresh verifier flips it.
+- 2026-12-11: fresh verifier: PASS, no blockers.
+  - It recomputed independently:
+    - the landing is byte-identical to the zip, the prereg sha is pinned, and no weights are committed;
+    - the gate from per-row predictions with its own bootstrap: bad +0.6706 blocked; run-a +8.019, run-2gpu +7.851 and run-qlora +7.237 promoted; default run-a;
+    - serving from the 36 raw runs: multi +138.4% / +331.3% / +259.5%, FAIL at every level; 0 of 2,304 requests failed;
+    - the per-step decode and TTFT figures, the bench engine logs (Punica, default LoRA kernel configs, CUDA graphs), and the TPOT caveat.
+  - Proofs and proofs-run with TS-05 green in memory: PASS, 3 proof tests by name.
+  - Its minors are fixed in the records: the per-level step ratios, the bench logs now read, and the changelog's batch ratio and stale lines.
+  - TS-05 is flipped to green: the node is complete. Its gate verdict is PASS and its serving verdict FAIL, both published.
+
