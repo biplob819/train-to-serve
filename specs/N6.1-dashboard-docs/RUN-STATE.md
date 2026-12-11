@@ -73,3 +73,10 @@
   - The owner's Pages approval is recorded as D-25.
   - TS-06 is flipped to green.
 
+- 2026-12-11: follow-up to the owner's review of the live page (D-26): the system design and architecture diagrams looked alike, and the page belongs with the AI builds.
+  - Tests first (485a1ee, 7 failing): the decision view's parts and outcomes traced to their results fields (the corrected multi-LoRA wording, no "mostly LoRA itself"), committed numbers only, no versions, files or library names in the system design; the architecture's boundaries, interfaces, data, key technologies and the versions read from the notebooks and pyproject.toml; byte-identical rebuilds; a visible-word Jaccard overlap under 0.15; kind case-study; the captions.
+  - One test expectation was wrong and fixed (a capitalised phrase compared against lowercased text); no check was weakened.
+  - Commits: 4f77ae5 (system design), 515d830 (architecture), e8ad1e5 (kind, D-26), c26cf6d (captions and README). The data flow SVG is byte for byte unchanged.
+  - Overlap: 0.259 before, 0.121 after (architecture against data flow: 0.148).
+  - Gates: full suite 2152 passed, exit 0; `ruff check .` exit 0; `make site-check` exit 0; diagrams check exit 0; `node_converge.py N6.1` PASS, exit 0. Both SVGs were rasterised with headless Chrome and inspected: no overlap and no clipping.
+  - The portfolio CLI was run read-only against a scratch copy of the Portfolio Site (`PORTFOLIO_SITE` pointed at it, `node_modules` linked, `fetch` stubbed): `add` exit 0 (case-study, shipped), `validate` ok (14 projects), `story` 23/23. A scratch Astro build shows the page as an "AI build" card in "AI builds, scored" (9 of 9) and not under Open source, with both new captions on the project page. The real site is untouched.
