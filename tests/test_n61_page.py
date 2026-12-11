@@ -247,7 +247,7 @@ LEGEND = {"built": "built and tested here (Kaggle T4)", "nb": "not built here"}
 
 
 def test_the_system_design_shows_the_train_evaluate_promote_serve_path_and_what_is_not_built():
-    svg, boxes = diagrams.BUILDERS["system-design.svg"]()
+    _, boxes = diagrams.BUILDERS["system-design.svg"]()
     text = " ".join(svg_texts("system-design.svg"))
     for part in ("Train", "Evaluate", "Promote", "Serve", "LoRA", "QLoRA", "DDP", "run registry", "vLLM",
                  "multi-LoRA", "latency benchmark", "Dashboard"):

@@ -28,6 +28,11 @@ fails, and it comes first.
 | QLoRA at most 2 points below LoRA (interval lower bound), and QLoRA promoted against base | -0.70 points, interval -1.40 to 0.00; QLoRA +7.26 over base | **pass** | `results/n41/methods.json` |
 | The promotion gate blocks a deliberately corrupted adapter and promotes a real one | corrupted adapter +0.67 points, blocked; `run-a` +8.02, `run-2gpu` +7.85, `run-qlora` +7.24 promoted; default `run-a` | **pass** | `results/n51/gate.json` |
 
+The runs behind these numbers: `run-a` `20261209T074609-54498612` and `run-b` `20261209T084811-9d5ee869`
+(one GPU), `run-1gpu` `20261210T041612-2ebf1fba` and `run-2gpu` `20261210T033926-0ea91e41` (scaling),
+`run-lora` `20261210T164948-f0f568ac` and `run-qlora` `20261210T152749-79ee4740` (methods); the serving runs are
+`n51-<setup>-c<level>-r<repeat>` under `results/n51/raw/`.
+
 Reported, not judged: QLoRA's peak allocated memory was 0.942 of LoRA's (618 MiB less) at 0.814 of its training
 speed; a full fine-tune of `Qwen2.5-0.5B-Instruct` fits one T4 (peak 9,648 MiB of 14,912 MiB through one AdamW step).
 

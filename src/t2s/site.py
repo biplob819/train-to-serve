@@ -297,39 +297,39 @@ def section_verdicts(pg: Page) -> str:
     lv = [str(x) for x in pg.value(sv, "/levels")]
     rows = [
         ("serving", pg.value(sv, "/verdict") == "PASS",
-         f"Multi-LoRA serving adds at most {pg.n(sv, '/criteria/threshold', '.0f', scale=100.0)}% to the "
-         f"{code('p50')} end-to-end latency of the base model alone, at every concurrency level",
+         (f"Multi-LoRA serving adds at most {pg.n(sv, '/criteria/threshold', '.0f', scale=100.0)}% to the "
+         f"{code('p50')} end-to-end latency of the base model alone, at every concurrency level"),
          "; ".join(f"{pg.pct(sv, f'/verdict_levels/{x}/value')} at concurrency {pg.n(sv, f'/levels/{i}', 'd')}"
                    for i, x in enumerate(lv)) + f". Verdict in the file: {pg.n(sv, '/verdict', 's')}.",
          sv),
         ("adapter-gain", pg.value(pr, "/promote"),
-         f"The tuned adapter beats the base model by at least {pg.n(pr, '/rule/min_gain', '.0f')} points of held-out "
+         (f"The tuned adapter beats the base model by at least {pg.n(pr, '/rule/min_gain', '.0f')} points of held-out "
          f"execution accuracy, with a {pg.n(pr, '/rule/ci_level', '.0f', scale=100.0)}% paired bootstrap interval "
-         f"above zero",
-         f"+{pg.n(pr, '/gain', '.2f')} points ({pg.n(pr, '/detail/base_exec_acc', '.2f')} to "
+         f"above zero"),
+         (f"+{pg.n(pr, '/gain', '.2f')} points ({pg.n(pr, '/detail/base_exec_acc', '.2f')} to "
          f"{pg.n(pr, '/detail/adapter_exec_acc', '.2f')}), interval {pg.n(pr, '/ci_low', '.2f')} to "
-         f"{pg.n(pr, '/ci_high', '.2f')}; {code('run-a')} against the base", pr),
+         f"{pg.n(pr, '/ci_high', '.2f')}; {code('run-a')} against the base"), pr),
         ("rerun", pg.value(rp, "/within_tolerance"),
          f"A seeded rerun reproduces the final metric within {pg.n(rp, '/tolerance', '.0f')} point",
-         f"{pg.n(rp, '/abs_diff', '.2f')} points apart ({pg.n(rp, '/exec_acc/0', '.2f')} and "
+         (f"{pg.n(rp, '/abs_diff', '.2f')} points apart ({pg.n(rp, '/exec_acc/0', '.2f')} and "
          f"{pg.n(rp, '/exec_acc/1', '.2f')}); {pg.n(rp, '/identical_predictions', '.1f', scale=100.0)}% of "
-         f"predictions identical", rp),
+         f"predictions identical"), rp),
         ("scaling", pg.value(sc, "/verdict") == "PASS",
          f"Two-GPU scaling efficiency is at least {pg.n(sc, '/threshold', '.2f')} of the ideal",
-         f"{pg.n(sc, '/efficiency', '.3f')} in the steady state ({pg.n(sc, '/efficiency_whole_run', '.3f')} over the "
-         f"whole run); verdict in the file: {pg.n(sc, '/verdict', 's')}", sc),
+         (f"{pg.n(sc, '/efficiency', '.3f')} in the steady state ({pg.n(sc, '/efficiency_whole_run', '.3f')} over the "
+         f"whole run); verdict in the file: {pg.n(sc, '/verdict', 's')}"), sc),
         ("qlora-quality", pg.value(me, "/verdict") == "PASS",
-         f"QLoRA is no more than {pg.n(me, '/criteria/quality/ci_margin', '.0f')} points below LoRA (lower bound of the "
-         f"paired interval), and QLoRA passes the promotion rule against the base",
-         f"{pg.n(me, '/qlora_vs_lora/exec_acc_diff', '+.2f')} points, interval "
+         (f"QLoRA is no more than {pg.n(me, '/criteria/quality/ci_margin', '.0f')} points below LoRA (lower bound of the "
+         f"paired interval), and QLoRA passes the promotion rule against the base"),
+         (f"{pg.n(me, '/qlora_vs_lora/exec_acc_diff', '+.2f')} points, interval "
          f"{pg.n(me, '/qlora_vs_lora/exec_acc_diff_ci/0', '+.2f')} to "
          f"{pg.n(me, '/qlora_vs_lora/exec_acc_diff_ci/1', '.2f')}; QLoRA against base "
-         f"+{pg.n(me, '/vs_base/run-qlora/gain', '.2f')} points; verdict in the file: {pg.n(me, '/verdict', 's')}", me),
+         f"+{pg.n(me, '/vs_base/run-qlora/gain', '.2f')} points; verdict in the file: {pg.n(me, '/verdict', 's')}"), me),
         ("gate", pg.value(ga, "/verdict") == "PASS",
          "The promotion gate blocks a deliberately corrupted adapter and promotes at least one real adapter",
-         f"corrupted adapter +{pg.n(ga, '/decisions/bad/gain', '.2f')} points, blocked; {code('run-a')}, "
+         (f"corrupted adapter +{pg.n(ga, '/decisions/bad/gain', '.2f')} points, blocked; {code('run-a')}, "
          f"{code('run-2gpu')} and {code('run-qlora')} promoted; default {pg.n(ga, '/default', 's', tag='code', cls='n')}; "
-         f"verdict in the file: {pg.n(ga, '/verdict', 's')}", ga),
+         f"verdict in the file: {pg.n(ga, '/verdict', 's')}"), ga),
     ]
     body = []
     for key, ok, what, result, src in rows:
@@ -411,9 +411,9 @@ def section_runs(pg: Page) -> str:
 
 def section_quality(pg: Page) -> str:
     ga, me, ff, sm = GATE, METHODS, FULL_FIT, N21_SUMMARY
-    rows = [f"<tr><td>{code('base')}</td><td>{code('Qwen2.5-1.5B-Instruct')}, no adapter</td>"
-            f"<td>{pg.n(ga, '/base_exec_acc', '.2f')}</td><td>{pg.n(ga, '/base_valid_sql_rate', '.2f')}</td>"
-            f"<td></td><td></td><td>{chip('info', 'reference')}</td></tr>"]
+    rows = [(f"<tr><td>{code('base')}</td><td>{code('Qwen2.5-1.5B-Instruct')}, no adapter</td>"
+             f"<td>{pg.n(ga, '/base_exec_acc', '.2f')}</td><td>{pg.n(ga, '/base_valid_sql_rate', '.2f')}</td>"
+             f"<td></td><td></td><td>{chip('info', 'reference')}</td></tr>")]
     default = pg.value(ga, "/default")
     for label, what in CANDIDATES:
         b = f"/decisions/{label}"

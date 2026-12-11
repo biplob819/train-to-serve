@@ -210,7 +210,7 @@ def test_the_page_makes_no_external_request():
             assert not k.startswith("on"), (tag, k)  # no inline handlers either
     assert "url(" not in text and "@import" not in text
     links = [a["href"] for t, a in r.elements if t == "a"]
-    assert links and all(h.startswith("#") or h == site.REPO or h.startswith(site.REPO + "/") for h in links), links
+    assert links and all(h == site.REPO or h.startswith(("#", site.REPO + "/")) for h in links), links
 
 
 def test_the_page_has_every_section_of_the_tech_spec():
@@ -227,7 +227,7 @@ def verdict_rows() -> dict[str, str]:
 
 
 def test_every_preregistered_verdict_is_shown_as_published_and_the_serving_fail_is_visible():
-    j = lambda f: json.loads((ROOT / f).read_text())  # noqa: E731
+    j = lambda f: json.loads((ROOT / f).read_text())
     want = {
         "adapter-gain": "pass" if j("results/n21/promotion.json")["promote"] else "fail",
         "rerun": "pass" if j("results/n21/repeatability.json")["within_tolerance"] else "fail",

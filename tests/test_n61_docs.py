@@ -100,8 +100,8 @@ def corpus_values() -> list[float]:
 
 class Corpus:
     def __init__(self, values: list[float]):
-        self.plain = {d: {format(abs(v), f".{d}f") for v in values} for d in range(0, 7)}
-        self.pct = {d: {format(abs(v) * 100, f".{d}f") for v in values} for d in range(0, 5)}
+        self.plain = {d: {format(abs(v), f".{d}f") for v in values} for d in range(7)}
+        self.pct = {d: {format(abs(v) * 100, f".{d}f") for v in values} for d in range(5)}
 
     def has(self, shown: str) -> bool:
         s = shown.strip().lstrip("+-−$").replace(",", "")
@@ -144,12 +144,35 @@ def numbers_in(text: str) -> list[str]:
     return [m.group(0) for m in NUM.finditer(text)]
 
 
-SMALL = {str(i) for i in range(0, 7)}  # small counts (GPUs, runs, setups, repeats, sessions)
+SMALL = {str(i) for i in range(7)}  # small counts (GPUs, runs, setups, repeats, sessions)
 
 
 def unsourced(numbers: list[str], c: Corpus | None = None) -> list[str]:
     c = c or corpus()
     return [n for n in numbers if n.lstrip("+-−$").rstrip("%") not in SMALL and not c.has(n)]
+
+
+PUBLISHED = ["README.md", "docs/case-study.md", "docs/how-i-built-it.md", "portfolio.yml", "docs/walkthrough.md"]
+
+
+def test_published_docs_quote_only_committed_numbers():
+    """TS-06 contract: every number in the README, case study, how-i-built-it, walkthrough and portfolio.yml is a
+    committed number (results/**/*.json or the compute log), to the decimals shown."""
+    found = {}
+    for path in PUBLISHED:
+        text = (ROOT / path).read_text()
+        if path.endswith(".yml"):
+            text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith(("#", "year:", "order:")))
+        found[path] = numbers_in(text)
+    assert sum(len(v) for v in found.values()) > 150
+    assert {p: unsourced(v) for p, v in found.items()} == {p: [] for p in PUBLISHED}
+
+
+def test_the_readme_names_the_run_ids_behind_the_numbers():
+    for label in ("run-a", "run-b", "run-1gpu", "run-2gpu", "run-lora", "run-qlora"):
+        folder = {"run-a": "n21", "run-b": "n21", "run-1gpu": "n31", "run-2gpu": "n31"}.get(label, "n41")
+        run_id = json.loads((ROOT / "results" / folder / "runs" / label / "train_summary.json").read_text())["run_id"]
+        assert f"`{label}` `{run_id}`" in README, label
 
 
 def test_the_number_check_matches_whole_numbers_to_the_shown_decimals():
