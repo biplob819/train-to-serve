@@ -48,3 +48,7 @@ workflow that deploys `site/` is committed. Nothing pushed.
   drawn with Pillow outside the repo's environment from the captured text (`ts-n61/make_gif.py`); the smoke run's
   measured values hidden, the repo's absolute path shown as `.`.
 - 2026-12-11: D-24 (the builder's N6.1 design), changelog `[N6.1]`, TS-06 proof cell. Gates: full suite 2137 passed, 0 skipped, pytest exit 0, 138.0 s under the gate command (`ts-n61/suite.log`); `ruff check .` exit 0.
+- 2026-12-11: `node_converge.py N6.1`: PASS, exit 0 (proofs and proofs-run skip: no green row; `ts-n61/converge.log`).
+  Dry run with TS-06 green in the working tree only (catalog restored, not committed): proofs PASS (every dimension
+  proven), proofs-run PASS (3 proof tests ran and passed, each checked by name), exit 0 (`ts-n61/dry.log`). TS-06
+  stays `building`; a fresh verifier flips it.
