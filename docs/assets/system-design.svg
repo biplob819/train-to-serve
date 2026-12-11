@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 623" width="1200" height="623" role="img" aria-label="Train to Serve: system design">
-<title>Train to Serve: system design</title><style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 742" width="1260" height="742" role="img" aria-label="Train to Serve: the decisions from training to serving">
+<title>Train to Serve: the decisions from training to serving</title><style>
 text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:13px;fill:#191919}
 .t{font-weight:600}.small{font-size:11px;fill:#555555}.gt{font-weight:700;font-size:14px}
 .box{stroke-width:1.5}.built{fill:#eef5fd;stroke:#257de0}.nb{fill:#ffffff;stroke:#8a8a8a;stroke-dasharray:6 4}
@@ -7,83 +7,87 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .out{fill:#fff1e8;stroke:#f47230}
 .grp{fill:none;stroke-width:1.2;stroke-dasharray:2 3;stroke:#8a8a8a}.grp.lane{stroke:none}
 .arrow{stroke:#444444;stroke-width:1.5;fill:none;marker-end:url(#head)}
-</style>
+.job{fill:#fff7e0;stroke:#d9a400}</style>
 <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444444"/></marker></defs>
-<rect x="0" y="0" width="1200" height="623" fill="#ffffff"/>
-<text class="gt" x="16" y="24">Train to Serve: system design</text>
-<text class="small" x="16" y="42">One small model on one or two free Kaggle GPUs. The path from training to a served, gated adapter;</text>
-<text class="small" x="16" y="57">the dashed boxes are what a larger deployment would add, and none of them is built here.</text>
-<rect class="grp lane" x="24" y="66" width="432" height="511" rx="10"/>
-<text class="gt" x="36" y="86">Built here: train, evaluate, promote, serve</text>
-<rect class="grp lane" x="464" y="66" width="352" height="511" rx="10"/>
-<text class="gt" x="476" y="86">Records, checks and results</text>
-<rect class="grp lane" x="824" y="66" width="372" height="511" rx="10"/>
-<text class="gt" x="836" y="86">Not built here</text>
-<path class="arrow" d="M240.0,175 V199"/>
-<path class="arrow" d="M240.0,272 V296"/>
-<text class="small" x="246.0" y="289.0">adapters</text>
-<path class="arrow" d="M240.0,369 V393"/>
-<text class="small" x="246.0" y="386.0">scores</text>
-<path class="arrow" d="M240.0,466 V490"/>
-<text class="small" x="246.0" y="483.0">default adapter</text>
-<path class="arrow" d="M440,236.5 H460.0 V236.5 H478"/>
-<path class="arrow" d="M440,527.5 H460.0 V527.5 H478"/>
-<path class="arrow" d="M640.0,492 V468"/>
-<path class="arrow" d="M440,333.5 H460.0 V333.5 H478"/>
-<rect class="box built" x="40" y="104" width="400" height="71" rx="6"/>
-<text class="t" x="50" y="127">Prepare the data</text>
-<text x="50" y="144">open synthetic text-to-SQL set, licence checked</text>
-<text x="50" y="161">filtered, split with a seed, hashed</text>
-<rect class="box built" x="40" y="201" width="400" height="71" rx="6"/>
-<text class="t" x="50" y="224">Train: LoRA or QLoRA</text>
-<text x="50" y="241">PEFT adapters on a small open model</text>
-<text x="50" y="258">one GPU, or two GPUs with PyTorch DDP</text>
-<rect class="box built" x="40" y="298" width="400" height="71" rx="6"/>
-<text class="t" x="50" y="321">Evaluate on held-out data</text>
-<text x="50" y="338">vLLM generation for the base and each adapter</text>
-<text x="50" y="355">execution accuracy and valid SQL in SQLite</text>
-<rect class="box built" x="40" y="395" width="400" height="71" rx="6"/>
-<text class="t" x="50" y="418">Promote: a pre-registered gate</text>
-<text x="50" y="435">gain, paired interval and a validity guard</text>
-<text x="50" y="452">blocks a corrupted adapter, picks a default</text>
-<rect class="box built" x="40" y="492" width="400" height="71" rx="6"/>
-<text class="t" x="50" y="515">Serve: one vLLM server</text>
-<text x="50" y="532">the base model plus several adapters</text>
-<text x="50" y="549">multi-LoRA, requests routed by adapter name</text>
-<rect class="box built" x="480" y="201" width="320" height="71" rx="6"/>
-<text class="t" x="490" y="224">Run registry</text>
-<text x="490" y="241">every run in a run registry (SQLite):</text>
-<text x="490" y="258">config, data hash, seed, adapter hash</text>
-<rect class="box built" x="480" y="298" width="320" height="71" rx="6"/>
-<text class="t" x="490" y="321">Landing check</text>
-<text x="490" y="338">each GPU run&#x27;s outputs checked against</text>
-<text x="490" y="355">the pinned code and thresholds</text>
-<rect class="box built" x="480" y="395" width="320" height="71" rx="6"/>
-<text class="t" x="490" y="418">Dashboard (GitHub Pages)</text>
-<text x="490" y="435">static page from committed results,</text>
-<text x="490" y="452">every number traced to its file</text>
-<rect class="box built" x="480" y="492" width="320" height="71" rx="6"/>
-<text class="t" x="490" y="515">Serving latency benchmark</text>
-<text x="490" y="532">closed-loop load, held-out prompts</text>
-<text x="490" y="549">end-to-end and first-token latency</text>
-<rect class="box nb" x="840" y="104" width="340" height="71" rx="6"/>
-<text class="t" x="850" y="127">Model registry with sign-off</text>
-<text x="850" y="144">versioned adapters, approvals</text>
-<text x="850" y="161">and rollback</text>
-<rect class="box nb" x="840" y="201" width="340" height="54" rx="6"/>
-<text class="t" x="850" y="224">Multi-node training</text>
-<text x="850" y="241">more than one machine</text>
-<rect class="box nb" x="840" y="298" width="340" height="54" rx="6"/>
-<text class="t" x="850" y="321">Live-traffic canary</text>
-<text x="850" y="338">the gate runs on held-out data only</text>
-<rect class="box nb" x="840" y="395" width="340" height="54" rx="6"/>
-<text class="t" x="850" y="418">Tuned LoRA kernels for the GPU</text>
-<text x="850" y="435">default kernels were used</text>
-<rect class="box nb" x="840" y="492" width="340" height="54" rx="6"/>
-<text class="t" x="850" y="515">Autoscaling serving replicas</text>
-<text x="850" y="532">more servers as load grows</text>
-<rect class="box built" x="16" y="597" width="14" height="14" rx="3"/>
-<text class="small" x="36" y="608">built and tested here (Kaggle T4 or laptop)</text>
-<rect class="box nb" x="347.0" y="597" width="14" height="14" rx="3"/>
-<text class="small" x="367.0" y="608">not built here</text>
+<rect x="0" y="0" width="1260" height="742" fill="#ffffff"/>
+<text class="gt" x="16" y="24">Train to Serve: the decisions from training to serving</text>
+<text class="small" x="16" y="42">For a PM or AI architect: the decisions from a tuned adapter to a served one, the options weighed,</text>
+<text class="small" x="16" y="57">and what the measured runs showed. Every bar was set before the runs; results are published pass or fail.</text>
+<rect class="grp lane" x="24" y="167" width="372" height="527" rx="10"/>
+<text class="gt" x="36" y="187">The decision and its options</text>
+<rect class="grp lane" x="404" y="167" width="532" height="527" rx="10"/>
+<text class="gt" x="416" y="187">Trade-off and outcome, measured here</text>
+<rect class="grp lane" x="964" y="167" width="282" height="527" rx="10"/>
+<text class="gt" x="976" y="187">What a larger deployment would add</text>
+<path class="arrow" d="M210.0,308.0 V373.0"/>
+<text class="small" x="216.0" y="345.5">trained adapters</text>
+<path class="arrow" d="M210.0,497.0 V570.5"/>
+<text class="small" x="216.0" y="538.75">the default adapter</text>
+<path class="arrow" d="M380,264.0 H400.0 V264.0 H418"/>
+<path class="arrow" d="M380,436.0 H400.0 V436.0 H418"/>
+<path class="arrow" d="M380,616.5 H400.0 V616.5 H418"/>
+<rect class="box job" x="40" y="80" width="880" height="71" rx="6"/>
+<text class="t" x="50" y="103">Job to be done</text>
+<text x="50" y="120">Tune a small open model for one task (questions to SQL) and serve it cheaply,</text>
+<text x="50" y="137">on one or two free GPUs, without letting a worse adapter become the default.</text>
+<rect class="box built" x="40" y="220.0" width="340" height="88" rx="6"/>
+<text class="t" x="50" y="243.0">1. How to train?</text>
+<text x="50" y="260.0">LoRA on one GPU</text>
+<text x="50" y="277.0">LoRA with DDP on two GPUs</text>
+<text x="50" y="294.0">QLoRA: a four-bit base on one GPU</text>
+<rect class="box built" x="40" y="375.0" width="340" height="122" rx="6"/>
+<text class="t" x="50" y="398.0">2. How to know it is better?</text>
+<text x="50" y="415.0">score each adapter on held-out data</text>
+<text x="50" y="432.0">with a promotion gate set before any run:</text>
+<text x="50" y="449.0">a minimum gain, a confidence interval</text>
+<text x="50" y="466.0">and a validity guard; it blocks a bad</text>
+<text x="50" y="483.0">adapter from becoming the default</text>
+<rect class="box built" x="40" y="572.5" width="340" height="88" rx="6"/>
+<text class="t" x="50" y="595.5">3. How to serve?</text>
+<text x="50" y="612.5">one adapter per server, or</text>
+<text x="50" y="629.5">several adapters on one server,</text>
+<text x="50" y="646.5">sharing one GPU</text>
+<rect class="box built" x="420" y="203.0" width="500" height="122" rx="6"/>
+<text class="t" x="430" y="226.0">Trade-off: speed, memory and accuracy</text>
+<text x="430" y="243.0">LoRA on one GPU: +8.02 points of accuracy over the base model.</text>
+<text x="430" y="260.0">A second GPU helped, but short of ideal: 0.849 of ideal scaling,</text>
+<text x="430" y="277.0">the target loss in 1,324 s instead of 2,261 s.</text>
+<text x="430" y="294.0">QLoRA saved little memory and was slower: 618 MiB less memory,</text>
+<text x="430" y="311.0">0.814 of LoRA&#x27;s speed and 0.70 points lower accuracy.</text>
+<rect class="box built" x="420" y="383.5" width="500" height="105" rx="6"/>
+<text class="t" x="430" y="406.5">Outcome: the gate blocked the bad adapter</text>
+<text x="430" y="423.5">The gate caught the corrupted adapter: +0.67 points, blocked.</text>
+<text x="430" y="440.5">A rule asking only for a significant gain would have let it in.</text>
+<text x="430" y="457.5">Three trained adapters passed (+8.02, +7.85 and +7.24 points);</text>
+<text x="430" y="474.5">the best, LoRA on one GPU, became the default.</text>
+<rect class="box built" x="420" y="547.0" width="500" height="139" rx="6"/>
+<text class="t" x="430" y="570.0">Outcome: several adapters failed the latency bar</text>
+<text x="430" y="587.0">Several adapters on one server cost far more latency than the bar:</text>
+<text x="430" y="604.0">+138.4% to +331.3% median latency, against at most 20% allowed,</text>
+<text x="430" y="621.0">partly LoRA itself (one adapter alone added 119.6% to 137.6%) and</text>
+<text x="430" y="638.0">partly mixing adapters: mixing three adapters in a batch roughly</text>
+<text x="430" y="655.0">doubled the decode step again at concurrency 4 and 16.</text>
+<text x="430" y="672.0">Published as a failure at every level.</text>
+<rect class="box nb" x="980" y="228.5" width="250" height="71" rx="6"/>
+<text class="t" x="990" y="251.5">Multi-node training</text>
+<text x="990" y="268.5">more than one machine; models</text>
+<text x="990" y="285.5">above about 2B parameters</text>
+<rect class="box nb" x="980" y="359.0" width="250" height="71" rx="6"/>
+<text class="t" x="990" y="382.0">Model registry with sign-off</text>
+<text x="990" y="399.0">versioned adapters, approvals</text>
+<text x="990" y="416.0">and rollback</text>
+<rect class="box nb" x="980" y="442.0" width="250" height="71" rx="6"/>
+<text class="t" x="990" y="465.0">Canary on live traffic</text>
+<text x="990" y="482.0">the gate here sees held-out</text>
+<text x="990" y="499.0">data only</text>
+<rect class="box nb" x="980" y="556.5" width="250" height="54" rx="6"/>
+<text class="t" x="990" y="579.5">Tuned LoRA kernels</text>
+<text x="990" y="596.5">the run used the default kernels</text>
+<rect class="box nb" x="980" y="622.5" width="250" height="54" rx="6"/>
+<text class="t" x="990" y="645.5">Autoscaling</text>
+<text x="990" y="662.5">more servers as load grows</text>
+<rect class="box built" x="16" y="716" width="14" height="14" rx="3"/>
+<text class="small" x="36" y="727">built and tested here (Kaggle T4 or laptop)</text>
+<rect class="box nb" x="347.0" y="716" width="14" height="14" rx="3"/>
+<text class="small" x="367.0" y="727">not built here</text>
 </svg>

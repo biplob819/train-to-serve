@@ -72,11 +72,11 @@ def _esc(s: str) -> str:
 
 
 def render(title: str, width: int, height: int, groups: list[Group], boxes: list[Box], arrows: list[Arrow],
-           legend: list[tuple[str, str]], subtitle: tuple[str, ...] = ()) -> str:
+           legend: list[tuple[str, str]], subtitle: tuple[str, ...] = (), extra_style: str = "") -> str:
     by = {b.id: b for b in boxes}
     out = [(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" '
             f'height="{height}" role="img" aria-label="{_esc(title)}">'),
-           f"<title>{_esc(title)}</title><style>{STYLE}</style>",
+           f"<title>{_esc(title)}</title><style>{STYLE}{extra_style}</style>",
            ('<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
             'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444444"/></marker></defs>'),
            f'<rect x="0" y="0" width="{width}" height="{height}" fill="#ffffff"/>',
@@ -135,62 +135,85 @@ def stack(specs: list[tuple[str, str, list[str]]], x: float, y: float, w: float,
     return boxes
 
 
-# ---- the system design: train, evaluate, promote, serve ------------------------------------------------------------
-# Solid blue = built and tested here, on Kaggle T4 GPUs or on a laptop (the landing check, the dashboard and the CPU
-# test suite); dashed grey = not built.
+# ---- the system design: the decision view, for a PM or an AI architect ----------------------------------------------
+# Decision-level, not implementation: the job to be done, three decisions with their options, the trade-off and
+# outcome of each in words (every number from a committed results file, tests/test_n61_page.py), and what a larger
+# deployment would add. No library names, versions or files: those are in the architecture (the build view).
+# Solid blue = built and tested here, on Kaggle T4 GPUs or on a laptop; dashed grey = not built.
 
 SYSTEM_LEGEND = [("built", "built and tested here (Kaggle T4 or laptop)"), ("nb", "not built here")]
+SYSTEM_STYLE = ".job{fill:#fff7e0;stroke:#d9a400}"
+
+
+def _rows(rows: list[list[list[Box]]], y: float, gap: float) -> float:
+    """Place each row's columns (a column is a stack of boxes) centred on the row; return the bottom."""
+    for row in rows:
+        heights = [sum(b.h for b in col) + 12 * (len(col) - 1) for col in row]
+        top = max(heights)
+        for col, h in zip(row, heights, strict=True):
+            cy = y + (top - h) / 2
+            for b in col:
+                b.y = cy
+                cy += b.h + 12
+        y += top + gap
+    return y - gap
 
 
 def system_design() -> tuple[str, list[Box]]:
-    main = stack([
-        ("data", "Prepare the data", ["open synthetic text-to-SQL set, licence checked",
-                                      "filtered, split with a seed, hashed"]),
-        ("train", "Train: LoRA or QLoRA", ["PEFT adapters on a small open model",
-                                           "one GPU, or two GPUs with PyTorch DDP"]),
-        ("evaluate", "Evaluate on held-out data", ["vLLM generation for the base and each adapter",
-                                                   "execution accuracy and valid SQL in SQLite"]),
-        ("promote", "Promote: a pre-registered gate", ["gain, paired interval and a validity guard",
-                                                      "blocks a corrupted adapter, picks a default"]),
-        ("serve", "Serve: one vLLM server", ["the base model plus several adapters",
-                                             "multi-LoRA, requests routed by adapter name"]),
-    ], 40, 104, 400, "built")
-    row = {b.id: b.y for b in main}
-    mid, right = 480, 840
-    side = [
-        Box("registry", mid, row["train"], 320, "Run registry", ["every run in a run registry (SQLite):",
-                                                                  "config, data hash, seed, adapter hash"]),
-        Box("land", mid, row["evaluate"], 320, "Landing check", ["each GPU run's outputs checked against",
-                                                                  "the pinned code and thresholds"]),
-        Box("site", mid, row["promote"], 320, "Dashboard (GitHub Pages)", ["static page from committed results,",
-                                                                            "every number traced to its file"]),
-        Box("bench", mid, row["serve"], 320, "Serving latency benchmark", ["closed-loop load, held-out prompts",
-                                                                            "end-to-end and first-token latency"]),
-    ]
-    nb = [
-        Box("nb-registry", right, row["data"], 340, "Model registry with sign-off", ["versioned adapters, approvals",
-                                                                                     "and rollback"], "nb"),
-        Box("nb-multinode", right, row["train"], 340, "Multi-node training", ["more than one machine"], "nb"),
-        Box("nb-canary", right, row["evaluate"], 340, "Live-traffic canary", ["the gate runs on held-out data only"],
-            "nb"),
-        Box("nb-kernels", right, row["promote"], 340, "Tuned LoRA kernels for the GPU", ["default kernels were used"],
-            "nb"),
-        Box("nb-autoscale", right, row["serve"], 340, "Autoscaling serving replicas", ["more servers as load grows"],
-            "nb"),
-    ]
-    boxes = main + side + nb
-    bottom = max(b.y + b.h for b in boxes)
-    height = int(bottom + 60)
-    groups = [Group(24, 66, 432, bottom - 52, "Built here: train, evaluate, promote, serve", "lane"),
-              Group(mid - 16, 66, 352, bottom - 52, "Records, checks and results", "lane"),
-              Group(right - 16, 66, 372, bottom - 52, "Not built here", "lane")]
-    arrows = [Arrow("data", "train"), Arrow("train", "evaluate", "adapters"), Arrow("evaluate", "promote", "scores"),
-              Arrow("promote", "serve", "default adapter"), Arrow("train", "registry", "", "right"),
-              Arrow("serve", "bench", "", "right"), Arrow("bench", "site", "", "up"),
-              Arrow("evaluate", "land", "", "right")]
-    subtitle = ("One small model on one or two free Kaggle GPUs. The path from training to a served, gated adapter;",
-                "the dashed boxes are what a larger deployment would add, and none of them is built here.")
-    svg = render("Train to Serve: system design", 1200, height, groups, boxes, arrows, SYSTEM_LEGEND, subtitle)
+    a, aw, b, bw, c, cw = 40, 340, 420, 500, 980, 250
+    job = Box("job", a, 80, b + bw - a, "Job to be done", [
+        "Tune a small open model for one task (questions to SQL) and serve it cheaply,",
+        "on one or two free GPUs, without letting a worse adapter become the default."], "job")
+    train = Box("train", a, 0, aw, "1. How to train?", [
+        "LoRA on one GPU", "LoRA with DDP on two GPUs", "QLoRA: a four-bit base on one GPU"])
+    gate = Box("gate", a, 0, aw, "2. How to know it is better?", [
+        "score each adapter on held-out data", "with a promotion gate set before any run:",
+        "a minimum gain, a confidence interval", "and a validity guard; it blocks a bad",
+        "adapter from becoming the default"])
+    serve = Box("serve", a, 0, aw, "3. How to serve?", [
+        "one adapter per server, or", "several adapters on one server,", "sharing one GPU"])
+    train_out = Box("train-out", b, 0, bw, "Trade-off: speed, memory and accuracy", [
+        "LoRA on one GPU: +8.02 points of accuracy over the base model.",
+        "A second GPU helped, but short of ideal: 0.849 of ideal scaling,",
+        "the target loss in 1,324 s instead of 2,261 s.",
+        "QLoRA saved little memory and was slower: 618 MiB less memory,",
+        "0.814 of LoRA's speed and 0.70 points lower accuracy."])
+    gate_out = Box("gate-out", b, 0, bw, "Outcome: the gate blocked the bad adapter", [
+        "The gate caught the corrupted adapter: +0.67 points, blocked.",
+        "A rule asking only for a significant gain would have let it in.",
+        "Three trained adapters passed (+8.02, +7.85 and +7.24 points);",
+        "the best, LoRA on one GPU, became the default."])
+    serve_out = Box("serve-out", b, 0, bw, "Outcome: several adapters failed the latency bar", [
+        "Several adapters on one server cost far more latency than the bar:",
+        "+138.4% to +331.3% median latency, against at most 20% allowed,",
+        "partly LoRA itself (one adapter alone added 119.6% to 137.6%) and",
+        "partly mixing adapters: mixing three adapters in a batch roughly",
+        "doubled the decode step again at concurrency 4 and 16.",
+        "Published as a failure at every level."])
+    nb = [Box("nb-multinode", c, 0, cw, "Multi-node training", ["more than one machine; models",
+                                                              "above about 2B parameters"], "nb"),
+          Box("nb-registry", c, 0, cw, "Model registry with sign-off", ["versioned adapters, approvals",
+                                                                     "and rollback"], "nb"),
+          Box("nb-canary", c, 0, cw, "Canary on live traffic", ["the gate here sees held-out",
+                                                                "data only"], "nb"),
+          Box("nb-kernels", c, 0, cw, "Tuned LoRA kernels", ["the run used the default kernels"], "nb"),
+          Box("nb-autoscale", c, 0, cw, "Autoscaling", ["more servers as load grows"], "nb")]
+    top = job.y + job.h + 52
+    bottom = _rows([[[train], [train_out], nb[:1]], [[gate], [gate_out], nb[1:3]], [[serve], [serve_out], nb[3:]]],
+                   top, 34)
+    boxes = [job, train, gate, serve, train_out, gate_out, serve_out, *nb]
+    height = int(bottom + 56)
+    lane_h = bottom - top + 44
+    groups = [Group(a - 16, top - 36, aw + 32, lane_h, "The decision and its options", "lane"),
+              Group(b - 16, top - 36, bw + 32, lane_h, "Trade-off and outcome, measured here", "lane"),
+              Group(c - 16, top - 36, cw + 32, lane_h, "What a larger deployment would add", "lane")]
+    arrows = [Arrow("train", "gate", "trained adapters"),
+              Arrow("gate", "serve", "the default adapter"), Arrow("train", "train-out", "", "right"),
+              Arrow("gate", "gate-out", "", "right"), Arrow("serve", "serve-out", "", "right")]
+    subtitle = ("For a PM or AI architect: the decisions from a tuned adapter to a served one, the options weighed,",
+                "and what the measured runs showed. Every bar was set before the runs; results are published pass or fail.")
+    svg = render("Train to Serve: the decisions from training to serving", 1260, height, groups, boxes, arrows,
+                 SYSTEM_LEGEND, subtitle, SYSTEM_STYLE)
     return svg, boxes
 
 
