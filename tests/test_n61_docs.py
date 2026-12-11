@@ -326,7 +326,7 @@ def test_portfolio_has_the_site_shape_and_kind_open_source():
         assert x["lesson"] and x["now"]
     for im in p["images"]:
         assert im["src"] and im["alt"] and (ROOT / im["src"]).exists(), im
-        assert im["kind"] in ("architecture", "dataflow", "result", "screenshot", "walkthrough"), im
+        assert im["kind"] in ("system", "architecture", "dataflow", "result", "screenshot", "walkthrough"), im
     for pr in p["proof"]:
         assert pr["url"].startswith("https://"), pr
     (ds,) = p["datasets"]

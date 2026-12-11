@@ -233,7 +233,7 @@ methodology:
 images:
   - src: docs/assets/system-design.svg
     alt: "System design: prepare the data, train with LoRA or QLoRA on one or two GPUs, evaluate on held-out data, promote through a pre-registered gate and serve several adapters from one vLLM server, with what is not built here"
-    kind: architecture
+    kind: system
     caption: "Solid boxes are built and tested here on Kaggle T4 GPUs; dashed boxes are not built here (a model registry with sign-off, multi-node training, a live-traffic canary, tuned kernels, autoscaling)."
   - src: docs/assets/architecture.svg
     alt: "How the experiment is built: the Kaggle notebook's steps on free T4 GPUs, the results zip, and the landing check, results and dashboard on a laptop"

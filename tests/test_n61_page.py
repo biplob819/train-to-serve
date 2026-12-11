@@ -402,9 +402,9 @@ def test_the_system_design_claims_no_production_scale():
 def test_the_page_and_readme_show_the_system_design_first():
     p = portfolio()
     assert p["links"]["architecture"] == f"{REPO}/blob/main/docs/assets/system-design.svg"
-    arch = [im for im in p["images"] if im["kind"] == "architecture"]
-    assert arch[0] is p["images"][0] and arch[0]["src"] == "docs/assets/system-design.svg"
-    assert "not built" in arch[0]["caption"] and "dashed" in arch[0]["caption"]
+    first = p["images"][0]
+    assert first["kind"] == "system" and first["src"] == "docs/assets/system-design.svg"  # labelled "System design" on the page
+    assert "not built" in first["caption"] and "dashed" in first["caption"]
     (exp,) = [im for im in p["images"] if im["src"] == "docs/assets/architecture.svg"]
     assert exp["kind"] == "architecture"
     assert exp["alt"].startswith("How the experiment is built") and exp["caption"].startswith(
