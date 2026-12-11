@@ -1,8 +1,6 @@
 # N6.1 run state
 
-**Now:** built; TS-06 cites its proofs and stays `building` until a fresh verifier pass. Nothing was measured in
-this node; it presents the committed results of N2.1 to N5.1. GitHub Pages is not enabled (the owner's setting); the
-workflow that deploys `site/` is committed. Nothing pushed.
+**Now:** TS-06 is green after the fresh verifier's PASS (re-check at cb189f4). Nothing was measured in this node; it presents the committed results of N2.1 to N5.1. The owner approved GitHub Pages on 2026-12-11 (D-25); the orchestrator enables it before the push.
 
 ## What the page says (for the verifier)
 - Headline: `+8.02 points`, the held-out execution accuracy gain of `run-a` over the base (62.75 to 70.77), against
@@ -69,4 +67,9 @@ workflow that deploys `site/` is committed. Nothing pushed.
     serving.json's levels); the QLoRA metric label says "at most 2 points below LoRA" because the file's margin is a
     positive 2; the baseline improvement no longer says "1,000 steps", which its linked file does not hold; "nearly all"
     became "about the whole", because the failure-softening scan rightly reads "nearly" as a softener.
+- 2026-12-11: fresh verifier: FAIL at efc4737, on one blocker: "most of it from LoRA itself" was false at c4 and c16. It was fixed in 287157c and cb189f4 with six minors, and the re-check at cb189f4 gave PASS.
+  - Every published number is correct.
+  - Open follow-up from the re-check, not blocking: numbers in text that is not tied to a results field fall back to the general whole-number check, so coincidental matches can pass. Examples: "0.09" in the README results table, the case study and the rerun monitoring item; "2.75" in the README table; "+38.4%" in the first Impact item. Tie the first Impact item and the monitoring values to their fields, as the results line already is.
+  - The owner's Pages approval is recorded as D-25.
+  - TS-06 is flipped to green.
 

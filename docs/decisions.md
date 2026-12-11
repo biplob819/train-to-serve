@@ -350,3 +350,13 @@ The owner writes these entries in the owner's own words, once the evidence exist
 - [ ] how multi-LoRA serving shares one base model, and what it costs
 - [ ] why the promotion rule is set where it is
 - [ ] what changes at 8 GPUs and at 70B parameters.
+
+## D-25: GitHub Pages for the dashboard (owner, 2026-12-11)
+
+**Date:** 2026-12-11 · **Decided by:** the owner, in the orchestrator's question widget.
+**Context:** N6.1 commits a static dashboard (`site/`) and a GitHub Actions workflow that deploys it. Pages must be switched on for the repo, which is a repo setting.
+**Owner's answer, word for word:** "Enable Pages (Recommended)".
+- Earlier, on 2026-12-10, for the sibling repo gpu-cluster-scheduler, the owner chose "Actions workflow (Recommended)" after being told that Actions and Pages are free on a public repo.
+**Decision:** the orchestrator sets the repo's Pages source to GitHub Actions before the N6.1 push. The workflow then publishes `site/` at https://biplob819.github.io/train-to-serve/.
+**Reopen if:** the owner turns Pages off.
+
