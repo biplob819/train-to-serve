@@ -485,6 +485,9 @@ def section_serving(pg: Page) -> str:
                 f"<td>{esc(what)}</td><td>{pg.n(sv, b + '/p50/e2e', ',.0f')}</td><td>{pg.n(sv, b + '/p95/e2e', ',.0f')}</td>"
                 f"<td>{pg.n(sv, b + '/p50/ttft', ',.1f')}</td><td>{pg.n(sv, b + '/output_tokens_per_s', ',.1f')}</td>"
                 f"<td>{pg.n(sv, b + '/n_ok', 'd')}</td><td>{pg.n(sv, b + '/n_failed', 'd')}</td><td>{over}</td></tr>")
+    kind = "pass" if pg.value(sv, "/verdict") == "PASS" else "fail"
+    icon = "&#10003;" if kind == "pass" else "&#10007;"
+    verdict = f'<span class="chip {kind}"><span aria-hidden="true">{icon}</span> {pg.n(sv, "/verdict", "s")}</span>'
     single = ", ".join(f"{pg.pct(sv, f'/overhead/single/{lv}/p50/e2e')}" for lv in levels)
     ttft = ", ".join(f"{pg.pct(sv, f'/overhead/single/{lv}/p50/ttft')}" for lv in levels)
     return f"""
@@ -495,16 +498,17 @@ model again as a drift check. Held-out prompts in committed order, {pg.n(sv, '/m
 greedy; {pg.n(sv, '/requests', 'd')} measured requests per level, {pg.n(sv, '/repeats', 'd')} repeats, closed loop from
 the inference-bench load generator. Judged: three adapters against the base, {code('p50')} end-to-end latency
 pooled over the repeats, at most {pg.n(sv, '/criteria/threshold', '.0f', scale=100.0)}% more at every level. Verdict:
-{chip('fail', 'fail')} {pg.n(sv, '/verdict', 's')}.</p>
+{verdict}.</p>
 {latency_chart(pg)}
 <div class="scroll"><table><thead><tr><th>Concurrency</th><th>Setup</th><th>What</th><th>{code('p50')} end-to-end (ms)</th>
 <th>{code('p95')} end-to-end (ms)</th><th>{code('p50')} first token (ms)</th><th>Output tokens/s</th><th>Ok</th><th>Failed</th>
 <th>{code('p50')} end-to-end against base</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
-<p>Most of the cost is LoRA itself, not the number of adapters: one adapter alone added {single} to the
-{code('p50')} end-to-end latency at the three levels, and its time to the first token {ttft}. With one request at a
-time, three adapters cost the same as one; with several requests in a batch for different adapters, the cost grows
-again. The servers used vLLM's Punica LoRA kernels with their default settings for this GPU; tuned kernels or another
-vLLM version were not tried. Per-token latency is not shown for the adapters: their answers end before the fixed
+<p>One adapter alone added {single} to the {code('p50')} end-to-end latency at the three levels, and {ttft} to
+its time to the first token. With one request at a time, three adapters cost about the same as one. With several
+requests in a batch for different adapters, one adapter alone is less than half of the three-adapter overhead: mixing
+three adapters in a batch roughly doubled the decode step again at concurrency
+{pg.n(sv, '/levels/1', 'd')} and {pg.n(sv, '/levels/2', 'd')}. The servers used vLLM's Punica LoRA kernels with
+their default settings for this GPU; tuned kernels or another vLLM version were not tried. Per-token latency is not shown for the adapters: their answers end before the fixed
 token count, and the remaining tokens stream without text, so the client-side per-token figure counts only part of
 the decode.</p>
 <p class="small">The base model run last stayed within {pg.pct(sv, '/overhead/base-again/1/p50/e2e', '.1f')} of the

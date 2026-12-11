@@ -38,10 +38,12 @@ speed; a full fine-tune of `Qwen2.5-0.5B-Instruct` fits one T4 (peak 9,648 MiB o
 
 ## What the results show
 
-What the results show someone deciding how to train and serve adapters, on this text-to-SQL task with a 1.5B model on free T4 GPUs: a LoRA adapter trained on one GPU gained +8.02 points of execution accuracy over the base, and a seeded rerun landed 0.08 points away; a second GPU with DDP ran at 0.849 of ideal scaling and reached the target loss in 1,324 s instead of 2,261 s; QLoRA scored 0.70 points below LoRA, saved only 618 MiB of peak memory and trained at 0.814 of its speed; the gate blocked a noise-corrupted adapter at +0.67 points; and serving three adapters from one vLLM server added 138.4% to 331.3% to median latency, far over the pre-registered 20%, most of it from LoRA itself (one adapter alone added 119.6% to 137.6%).
+What the results show someone deciding how to train and serve adapters, on this text-to-SQL task with a 1.5B model on free T4 GPUs: a LoRA adapter trained on one GPU gained +8.02 points of execution accuracy over the base, and a seeded rerun landed 0.08 points away; a second GPU with DDP ran at 0.849 of ideal scaling and reached the target loss in 1,324 s instead of 2,261 s; QLoRA scored 0.70 points below LoRA, saved only 618 MiB of peak allocated memory and trained at 0.814 of its speed; the gate blocked a noise-corrupted adapter at +0.67 points; and serving three adapters from one vLLM server added 138.4% to 331.3% to median latency, far over the pre-registered 20%: one adapter alone added 119.6% to 137.6%, and mixing three adapters in a batch roughly doubled the decode step again at concurrency 4 and 16.
 
 Why serving costs so much here: on this T4 with vLLM `0.34.0`, one rank-16 adapter roughly doubled the time to the
-first token (+97.6% at concurrency 1) and the decode, and mixing three adapters in a batch added more on top. The
+first token (+97.6% at concurrency 1) and the decode step. At concurrency 1 that is about the whole three-adapter
+overhead; at concurrency 4 and 16, where a batch holds requests for different adapters, one adapter alone is less
+than half of it, and the decode step roughly doubled again. The
 servers ran vLLM's Punica LoRA kernels with their default settings for this GPU; tuned kernels and other vLLM
 versions were not tried. The run's notes are in
 [specs/N5.1-promotion-multilora/RUN-STATE.md](specs/N5.1-promotion-multilora/RUN-STATE.md).

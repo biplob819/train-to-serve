@@ -83,7 +83,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <text class="t" x="850" y="515">Autoscaling serving replicas</text>
 <text x="850" y="532">more servers as load grows</text>
 <rect class="box built" x="16" y="597" width="14" height="14" rx="3"/>
-<text class="small" x="36" y="608">built and tested here (Kaggle T4)</text>
-<rect class="box nb" x="277.0" y="597" width="14" height="14" rx="3"/>
-<text class="small" x="297.0" y="608">not built here</text>
+<text class="small" x="36" y="608">built and tested here (Kaggle T4 or laptop)</text>
+<rect class="box nb" x="347.0" y="597" width="14" height="14" rx="3"/>
+<text class="small" x="367.0" y="608">not built here</text>
 </svg>

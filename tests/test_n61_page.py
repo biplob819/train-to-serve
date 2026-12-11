@@ -215,7 +215,8 @@ def expected_show_numbers() -> list[str]:
             f"+{ga['decisions']['bad']['gain']:.2f}",
             f"{se['overhead']['multi']['1']['p50']['e2e'] * 100:.1f}%",
             f"{se['overhead']['multi']['4']['p50']['e2e'] * 100:.1f}%",
-            f"{se['criteria']['threshold'] * 100:.0f}%", f"{min(single):.1f}%", f"{max(single):.1f}%"]
+            f"{se['criteria']['threshold'] * 100:.0f}%", f"{min(single):.1f}%", f"{max(single):.1f}%",
+            str(se["levels"][1]), str(se["levels"][2])]
 
 
 def show_numbers(line: str) -> list[str]:

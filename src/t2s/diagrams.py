@@ -136,9 +136,10 @@ def stack(specs: list[tuple[str, str, list[str]]], x: float, y: float, w: float,
 
 
 # ---- the system design: train, evaluate, promote, serve ------------------------------------------------------------
-# Solid blue = built and tested here on Kaggle T4 GPUs (and on the CPU in the test suite); dashed grey = not built.
+# Solid blue = built and tested here, on Kaggle T4 GPUs or on a laptop (the landing check, the dashboard and the CPU
+# test suite); dashed grey = not built.
 
-SYSTEM_LEGEND = [("built", "built and tested here (Kaggle T4)"), ("nb", "not built here")]
+SYSTEM_LEGEND = [("built", "built and tested here (Kaggle T4 or laptop)"), ("nb", "not built here")]
 
 
 def system_design() -> tuple[str, list[Box]]:

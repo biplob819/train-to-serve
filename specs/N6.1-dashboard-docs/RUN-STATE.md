@@ -56,3 +56,17 @@ workflow that deploys `site/` is committed. Nothing pushed.
   with a decision id, tags and kernel names. Tests first (a new dashboard test failed on it), then each row is shown
   with a plain label of the builder's; the date, GPU, hours and cost cells stay traced to the log, and the builder
   refuses a log row it has no label for.
+- 2026-12-11: fresh verifier: FAIL, one blocker, six minors; more than 45 numbers checked, all correct.
+  - Blocker (owner rule 4): "most of it from LoRA itself" holds at concurrency 1 only. From serving.json, one adapter
+    is +137.6% of the three adapters' +138.4% at c1, but +135.2% of +331.3% at c4 and +119.6% of +259.5% at c16.
+    Corrected in portfolio.yml, the README, the case study and the dashboard, and in the N5.1 RUN-STATE with a dated
+    note. A test reproduces the one-adapter share per level and forbids the claim.
+  - Minor 1: sign-aware check; the results line, headline and metrics tied to named fields; linked items scoped to
+    their file; D-24 reopened.
+  - Minors 2 to 6: peak allocated; results line and caveat once on the page; Pages comment; verdict once; legend.
+  - Tests first: commit 287157c, 10 failing (`ts-n61/tests-first-review.log`). Test corrections after it, each an
+    expectation that was wrong, not a weaker check: the results line ends with the two levels it names (traced to
+    serving.json's levels); the QLoRA metric label says "at most 2 points below LoRA" because the file's margin is a
+    positive 2; the baseline improvement no longer says "1,000 steps", which its linked file does not hold; "nearly all"
+    became "about the whole", because the failure-softening scan rightly reads "nearly" as a softener.
+

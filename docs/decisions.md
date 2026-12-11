@@ -339,6 +339,7 @@ The pushes after 2026-12-05 were made with no explicit go from the owner. The ow
 **Strongest argument against:** rounding matches let a number pass if any committed value happens to round to it, so a wrong number can be sourced by coincidence.
 **Why it loses:** the corpus is summary files only (about a hundred JSON files), the match is to the decimals shown and on the whole number, and a test shows invented values (12.34, 0.8512, +142.0%, 7,777, $3.91) are caught in the real corpus. The dashboard, where most numbers live, does not rely on it: each number there names its exact source.
 **Reopen if:** a verifier finds an invented number the check passes, or ibench publishes dashboard components.
+**Reopened 2026-12-11 (N6.1 verifier, minor 1):** the trigger was met. The check compared absolute values, so a sign flip passed ("+0.70" for -0.70), and unrelated summary values sourced numbers by coincidence ("0.84", "0.09", "2.75", "38.4%"). Changes, tests first: the match is sign-aware (a shown "+x" needs a positive value, "-x" a negative one, an unsigned number either, zero any); every number of the "what the results show" line, the headline and the metrics is tied to its named field and compared in order; each eval, improvement and evidence item that links one results file may quote only numbers from that file. The generic check still covers the rest of the prose, as a backstop. Tests carry the verifier's examples.
 
 ## Owner-written decisions
 

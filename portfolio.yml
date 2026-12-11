@@ -28,7 +28,7 @@ metrics:
   - value: "0.849"
     label: "two-GPU DDP scaling efficiency in the steady state, against at least 0.70 pre-registered (pass)"
   - value: "-0.70 points"
-    label: "QLoRA minus LoRA execution accuracy (95% interval -1.40 to 0.00), against a lower bound of -2 pre-registered (pass)"
+    label: "QLoRA minus LoRA execution accuracy (interval -1.40 to 0.00), at most 2 points below LoRA pre-registered (pass)"
   - value: "+0.67 points"
     label: "gain of a deliberately noise-corrupted adapter, blocked by the promotion gate (pass)"
   - value: "$0"
@@ -63,7 +63,7 @@ story:
     every result is published, pass or fail.
   impact:
     - "Multi-LoRA serving failed its pre-registered threshold at every level: three adapters on one vLLM server added +138.4% to +331.3% to median end-to-end latency against the base model alone, where at most 20% was allowed. It is published as a failure."
-    - "What the results show someone deciding how to train and serve adapters, on this text-to-SQL task with a 1.5B model on free T4 GPUs: a LoRA adapter trained on one GPU gained +8.02 points of execution accuracy over the base, and a seeded rerun landed 0.08 points away; a second GPU with DDP ran at 0.849 of ideal scaling and reached the target loss in 1,324 s instead of 2,261 s; QLoRA scored 0.70 points below LoRA, saved only 618 MiB of peak memory and trained at 0.814 of its speed; the gate blocked a noise-corrupted adapter at +0.67 points; and serving three adapters from one vLLM server added 138.4% to 331.3% to median latency, far over the pre-registered 20%, most of it from LoRA itself (one adapter alone added 119.6% to 137.6%)."
+    - "What the results show someone deciding how to train and serve adapters, on this text-to-SQL task with a 1.5B model on free T4 GPUs: a LoRA adapter trained on one GPU gained +8.02 points of execution accuracy over the base, and a seeded rerun landed 0.08 points away; a second GPU with DDP ran at 0.849 of ideal scaling and reached the target loss in 1,324 s instead of 2,261 s; QLoRA scored 0.70 points below LoRA, saved only 618 MiB of peak allocated memory and trained at 0.814 of its speed; the gate blocked a noise-corrupted adapter at +0.67 points; and serving three adapters from one vLLM server added 138.4% to 331.3% to median latency, far over the pre-registered 20%: one adapter alone added 119.6% to 137.6%, and mixing three adapters in a batch roughly doubled the decode step again at concurrency 4 and 16."
     - "Five of six pre-registered thresholds passed: the adapter's gain, the seeded rerun, two-GPU scaling, QLoRA's quality against LoRA, and the gate's block of a corrupted adapter."
     - "A static dashboard built only from committed results, with a test that traces every number on it to its file."
   pain:
@@ -143,7 +143,7 @@ story:
       url: https://github.com/biplob819/train-to-serve/blob/main/results/n31/scaling.json
     - name: "QLoRA against LoRA"
       data: "One run of each, same rank, targets, batch and steps, evaluated on the same base"
-      method: "QLoRA minus LoRA execution accuracy, lower bound of the 95% paired interval at least -2 points; QLoRA must also pass the promotion rule"
+      method: "QLoRA minus LoRA execution accuracy; the lower bound of the 95% paired interval no more than 2 points below LoRA, and QLoRA must also pass the promotion rule"
       result: "-0.70 points, interval -1.40 to 0.00; QLoRA +7.26 points over base. Peak memory 0.942 of LoRA's, speed 0.814 (reported, not judged)."
       status: pass
       url: https://github.com/biplob819/train-to-serve/blob/main/results/n41/methods.json
@@ -163,7 +163,7 @@ story:
     - metric: "Held-out execution accuracy"
       before: "62.75 (base model)"
       after: "70.77 (LoRA adapter, one T4)"
-      change: "A LoRA adapter on all seven projections, trained for 1,000 steps on the training split."
+      change: "A LoRA adapter on all seven projections, trained on the training split."
       url: https://github.com/biplob819/train-to-serve/blob/main/results/n21/summary.json
     - metric: "Time to the target training loss"
       before: "2,261 s on one T4"

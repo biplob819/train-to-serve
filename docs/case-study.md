@@ -3,10 +3,9 @@
 Every number here comes from a committed results file or from the
 [compute log](https://github.com/biplob819/train-to-serve/blob/main/docs/compute-log.md). The model is
 Qwen2.5-1.5B-Instruct, the data is a synthetic text-to-SQL dataset (gretelai/synthetic_text_to_sql), and every GPU
-step ran on Kaggle's free T4 GPUs. Small-scale by design: a single machine, one or two small GPUs and a fixed
-benchmark load.
-
-What the results show someone deciding how to train and serve adapters, on this text-to-SQL task with a 1.5B model on free T4 GPUs: a LoRA adapter trained on one GPU gained +8.02 points of execution accuracy over the base, and a seeded rerun landed 0.08 points away; a second GPU with DDP ran at 0.849 of ideal scaling and reached the target loss in 1,324 s instead of 2,261 s; QLoRA scored 0.70 points below LoRA, saved only 618 MiB of peak memory and trained at 0.814 of its speed; the gate blocked a noise-corrupted adapter at +0.67 points; and serving three adapters from one vLLM server added 138.4% to 331.3% to median latency, far over the pre-registered 20%, most of it from LoRA itself (one adapter alone added 119.6% to 137.6%).
+step ran on Kaggle's free T4 GPUs. The summary at the top of the project page (and in the
+[README](https://github.com/biplob819/train-to-serve/blob/main/README.md)) says what the results show and what the
+setup's scale is; this is how they were reached.
 
 ## What I built
 
@@ -45,11 +44,12 @@ test that traces each number to its file.
 ## What failed
 
 - **Multi-LoRA serving failed its threshold at every level.** Three adapters on one vLLM server added +138.4% to the
-  median end-to-end latency at concurrency 1, +331.3% at 4 and +259.5% at 16, against at most 20%. Most of the cost
-  is LoRA itself: one adapter alone added +137.6%, +135.2% and +119.6%. At concurrency 1 three adapters cost the same
-  as one; with several adapters in a batch the cost grows again. The servers used vLLM's Punica LoRA kernels with
-  their default settings for this GPU. Whether tuned kernels or another vLLM version would change the result is
-  untested.
+  median end-to-end latency at concurrency 1, +331.3% at 4 and +259.5% at 16, against at most 20%. One adapter alone
+  added +137.6%, +135.2% and +119.6%. At concurrency 1, where requests go one at a time, that is about the whole
+  three-adapter overhead; at 4 and 16, where a batch holds requests for different adapters, it is less than half,
+  and mixing three adapters in a batch roughly doubled the decode step again at concurrency 4 and 16. The servers
+  used vLLM's Punica LoRA kernels with their default settings for this GPU. Whether tuned kernels or another vLLM
+  version would change the result is untested.
 - **QLoRA saved little memory on this model.** Its peak allocated memory was 0.942 of LoRA's, 618 MiB less, and its
   peak reserved memory was higher (1.048 of LoRA's), while it trained at 0.814 of LoRA's speed. Its quality passed:
   0.70 points below LoRA, within the 2-point bound.

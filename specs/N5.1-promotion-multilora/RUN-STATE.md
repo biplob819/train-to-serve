@@ -23,7 +23,7 @@
 - The base pass is identical, prediction by prediction, to N2.1's (0 of 3,579 differ). run-a differs from N2.1's run-a on 27 predictions (4 change correctness) and run-qlora from N4.1's on 13 (1). Same engine, settings and data; that is the run-to-run noise of the LoRA kernels. The gains match N2.1's (+8.02) and N4.1's (+7.26 against +7.24 here).
 
 ### Why multi-LoRA costs so much on this T4 (evidence, then what is not known)
-1. **Most of the overhead is LoRA itself, not the number of adapters.**
+1. **LoRA itself costs about as much as the whole overhead at concurrency 1; at 4 and 16, mixing adapters in a batch adds more than LoRA alone.** (Corrected 2026-12-11 after the N6.1 verifier: this heading first said the overhead was mostly LoRA itself rather than the adapter count, which holds at concurrency 1 only. One adapter alone adds +137.6% of the three adapters' +138.4% at c1, but +135.2% of +331.3% at c4 and +119.6% of +259.5% at c16, less than half; the bullets below were right and are unchanged.)
    - Per decode step, `(e2e - ttft) / 63` p50 is: base 15.6, 15.9 and 19.0 ms at c1, c4 and c16; single 37.2, 37.5 and 40.6 ms (2.39x, 2.36x and 2.14x base's at c1, c4 and c16); multi 37.3, 71.8 and 75.0 ms.
    - At c1 the requests go one at a time, one adapter each, and multi equals single (+138.4% against +137.6%).
    - At c4 and c16 a batch holds requests for three different adapters, and the step time roughly doubles again (71.8 against 37.5 ms at c4).
